@@ -1,0 +1,42 @@
+[project]
+name = "jarvis-backend"
+version = "0.1.0"
+description = "Jarvis Master App Phase 1 FastAPI backend with Gemini 4 Hydrogen, MongoDB Atlas, HITL approvals, and Hybrid TTS"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "google-genai>=1.0.0",
+    "pymongo>=4.10.0",
+    "dnspython>=2.6.0",
+    "certifi>=2024.8.30",
+    "elevenlabs>=1.10.0",
+    "edge-tts>=6.1.12",
+    "pyjwt>=2.9.0",
+    "pwdlib[argon2]>=0.2.1",
+    "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.7.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["B008"]
