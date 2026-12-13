@@ -1,10 +1,13 @@
 """Typed domain exceptions and FastAPI error handlers."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 
 class JarvisError(Exception):
@@ -90,6 +93,8 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(JarvisError)
     async def handle_jarvis_error(_: Request, exc: JarvisError) -> JSONResponse:
+        if exc.status_code >= 500:
+            logger.error("JarvisError [%s] %s: %s", exc.status_code, exc.error_code, exc.message)
         return JSONResponse(
             status_code=exc.status_code,
             content=build_error_payload(exc.error_code, exc.message, exc.details),

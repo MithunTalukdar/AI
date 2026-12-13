@@ -1120,13 +1120,13 @@ export function JarvisWorkspace({
               <span className="h-3 w-3 rounded-full bg-cyan-300 shadow-[0_0_10px_#67e8f9]" />
             </div>
             <div>
-              <h1 className="font-mono text-sm font-bold tracking-[0.14em] text-slate-100">
+              <h1 className="font-mono text-sm font-bold tracking-[0.16em] text-slate-100">
                 J.A.R.V.I.S.
               </h1>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                NEURAL HUD •{" "}
-                <span className="text-cyan-300">
-                  {handsFreeActive ? "VOICE ACTIVE" : "STANDBY"}
+              <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-slate-400">
+                NEURAL HUD // CORE V4.2 //{" "}
+                <span className={wsConnected ? "text-cyan-300" : "text-amber-300"}>
+                  {wsConnected ? "ONLINE" : "SYNCING"}
                 </span>
               </p>
             </div>
@@ -1142,12 +1142,11 @@ export function JarvisWorkspace({
               <p className="font-mono text-[11px] font-semibold uppercase tracking-wide text-slate-100">
                 {user.username} • ADMIN
               </p>
-              <p
-                className={`font-mono text-[9px] uppercase tracking-wider ${
-                  wsConnected ? "text-emerald-300" : "text-amber-300"
-                }`}
-              >
-                {wsConnected ? "SYSTEM SYNCED • ONLINE" : "RECONNECTING • SYNCING"}
+              <p className="font-mono text-[9.5px] uppercase tracking-wider text-slate-400">
+                SYS_OP:{" "}
+                <span className={handsFreeActive ? "text-emerald-300" : "text-cyan-300"}>
+                  {handsFreeActive ? "ACTIVE" : "READY"}
+                </span>
               </p>
             </div>
           </div>
@@ -1239,10 +1238,10 @@ export function JarvisWorkspace({
       )}
 
       {/* Main 3-Column Holographic HUD Stage */}
-      <main className="relative flex min-h-0 flex-1 flex-col justify-between px-3 pb-4 pt-2 sm:px-5 sm:pb-5">
+      <main className="relative flex min-h-0 flex-1 flex-col justify-between px-3 pb-3 pt-2 sm:px-5 sm:pb-4">
         <div className="flex min-h-0 flex-1 items-center justify-center gap-4 lg:justify-between">
-          {/* Left Floating Glass Telemetry Card */}
-          <div className="hidden w-60 shrink-0 lg:block xl:w-68">
+          {/* Left Floating Glass Telemetry & Cognition Card */}
+          <div className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]">
             <SystemTelemetryCard
               orbState={orbState}
               analyser={activeAnalyser}
@@ -1250,11 +1249,12 @@ export function JarvisWorkspace({
               dbConnected={dbConnected}
               latencyMs={latencyMs}
               networkLabel={networkLabel}
+              voiceActive={handsFreeActive || user.preferences.auto_speak}
             />
           </div>
 
           {/* Centered 3D Holographic Core & Approval Overlay */}
-          <div className="flex flex-1 flex-col items-center justify-center gap-4">
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3">
             <JarvisOrb
               state={orbState}
               handsFreeActive={handsFreeActive}
@@ -1277,12 +1277,12 @@ export function JarvisWorkspace({
             )}
 
             {errorBanner && (
-              <div className="flex max-w-md items-center justify-between gap-2 rounded-xl border border-rose-500/45 bg-rose-950/75 px-3.5 py-2 text-xs text-rose-200 backdrop-blur-md">
-                <span>{errorBanner}</span>
+              <div className="flex max-h-20 w-full max-w-md items-start justify-between gap-2 overflow-y-auto rounded-xl border border-rose-500/45 bg-rose-950/75 px-3 py-2 text-[11px] text-rose-200 backdrop-blur-md sm:text-xs">
+                <span className="break-words">{errorBanner}</span>
                 <button
                   type="button"
                   onClick={() => setErrorBanner(null)}
-                  className="font-mono text-[11px] underline"
+                  className="shrink-0 font-mono text-[11px] underline"
                 >
                   Dismiss
                 </button>
@@ -1290,8 +1290,8 @@ export function JarvisWorkspace({
             )}
           </div>
 
-          {/* Right Floating Glass Connected Modules Card */}
-          <div className="hidden w-60 shrink-0 lg:block xl:w-68">
+          {/* Right Floating Glass Connected Modules & Hub Card */}
+          <div className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]">
             <ConnectedModulesCard
               bridgeOnlineCount={bridgeOnlineCount}
               toolsCount={toolsCount}
@@ -1299,6 +1299,9 @@ export function JarvisWorkspace({
               uptimeLabel={formatUptime(uptimeSeconds)}
               voiceEngineLabel={activeVoiceEngine}
               apiOptimal={wsConnected && dbConnected}
+              wsConnected={wsConnected}
+              latencyMs={latencyMs}
+              activities={activities}
               onOpenSettings={() => setShowSettings(true)}
               onOpenActivity={() => setShowActivityDrawer(true)}
               onPrefillCommand={(draft) => handleOpenTypePopup(draft)}
@@ -1306,49 +1309,79 @@ export function JarvisWorkspace({
           </div>
         </div>
 
-        {/* Bottom-Center Floating Glass 3-Button Control Dock */}
+        {/* Bottom-Center Floating Glass 3-Slot Control Dock */}
         <div className="z-40 flex shrink-0 justify-center pt-2">
-          <div className="hud-glass-panel flex items-center gap-1.5 rounded-2xl p-1.5">
+          <div className="hud-glass-panel flex max-w-full items-center gap-1 rounded-2xl p-1 sm:gap-2 sm:p-1.5">
+            {/* Slot 1: Compact Type button on mobile / Inline command input on desktop */}
             <button
               type="button"
               onClick={() => handleOpenTypePopup()}
-              className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-100"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 text-[11px] font-medium text-slate-200 transition hover:bg-cyan-500/15 hover:text-cyan-100 sm:hidden"
             >
-              <Keyboard className="h-4 w-4 text-cyan-300" />
+              <Keyboard className="h-3.5 w-3.5 text-cyan-300" />
               <span>Type</span>
             </button>
 
+            <form
+              onSubmit={(e) => {
+                void handleTextSubmit(e);
+              }}
+              className="hidden items-center gap-2 rounded-xl border border-cyan-500/20 bg-slate-950/55 px-2.5 py-1.5 transition focus-within:border-cyan-400/55 sm:flex"
+            >
+              <button
+                type="button"
+                onClick={() => handleOpenTypePopup()}
+                title="Expand Neural Transcript"
+                className="text-slate-400 transition hover:text-cyan-300"
+              >
+                <Keyboard className="h-3.5 w-3.5" />
+              </button>
+              <input
+                type="text"
+                value={inputText}
+                disabled={orbState === "thinking"}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="Type Command..."
+                className="w-40 bg-transparent text-xs text-slate-100 placeholder-slate-500 outline-none md:w-52"
+              />
+            </form>
+
+            {/* Slot 2: Always-Listening Master Toggle */}
             <button
               type="button"
               onClick={() => {
                 void handleToggleHandsFree();
               }}
-              className={`inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-semibold tracking-wide transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-[11px] font-semibold tracking-wide transition sm:gap-2 sm:px-4 sm:text-xs ${
                 handsFreeActive
-                  ? "bg-gradient-to-r from-cyan-400 to-sky-400 text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.55)] hover:from-cyan-300 hover:to-sky-300"
-                  : "border border-cyan-500/25 bg-slate-900/70 text-cyan-200 hover:border-cyan-400/50 hover:bg-cyan-500/15"
+                  ? "bg-gradient-to-r from-cyan-400 to-sky-400 text-slate-950 shadow-[0_0_22px_rgba(34,211,238,0.48)] hover:from-cyan-300 hover:to-sky-300"
+                  : "border border-cyan-500/25 bg-slate-900/75 text-cyan-200 hover:border-cyan-400/50 hover:bg-cyan-500/15"
               }`}
             >
               {handsFreeActive ? (
-                <Mic className="h-4 w-4 animate-pulse" />
+                <Mic className="h-3.5 w-3.5 animate-pulse sm:h-4 sm:w-4" />
               ) : (
-                <MicOff className="h-4 w-4" />
+                <MicOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               )}
-              <span>Always-Listening</span>
+              <span className="sm:hidden">Always-Listening</span>
+              <span className="hidden sm:inline">
+                {handsFreeActive ? "Always-Listening (Active)" : "Always-Listening"}
+              </span>
             </button>
 
+            {/* Slot 3: Chat History Popup Toggle */}
             <button
               type="button"
               onClick={() => {
                 setShowTranscriptPopup((prev) => !prev);
               }}
-              className={`relative inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-medium transition ${
+              className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-2 text-[11px] font-medium transition sm:gap-2 sm:px-4 sm:text-xs ${
                 showTranscriptPopup
-                  ? "bg-gradient-to-r from-cyan-400 to-sky-400 font-semibold text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.5)]"
-                  : "text-slate-200 hover:bg-cyan-500/15 hover:text-cyan-100"
+                  ? "border-cyan-300/60 bg-gradient-to-r from-cyan-400 to-sky-400 font-semibold text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.45)]"
+                  : "border-cyan-500/20 bg-slate-950/55 text-slate-200 hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-cyan-100"
               }`}
             >
-              <MessageSquare className="h-4 w-4" />
+              <MessageSquare className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               <span>Chat History</span>
               {hasUnreadTranscript && !showTranscriptPopup && (
                 <span

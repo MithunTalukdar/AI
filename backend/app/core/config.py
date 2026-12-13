@@ -35,13 +35,21 @@ class Settings(BaseSettings):
     # Google Gemini (google-genai SDK)
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-4-hydrogen"
-    gemini_fallback_models: str = "gemini-3.5-flash,gemini-3.6-flash,gemini-3.5-flash-lite"
+    gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-3.5-flash,gemini-3.6-flash"
     gemini_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
     gemini_voice_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
     embedding_model: str = "gemini-embedding-001"
     embedding_dimensions: int = Field(default=768, ge=128, le=3072)
     max_tool_iterations: int = Field(default=8, ge=1, le=20)
     short_term_history_limit: int = Field(default=24, ge=4, le=100)
+
+    # Fast Reasoning & Whisper STT (Groq LPU) + LlamaCloud
+    groq_api_key: SecretStr | None = None
+    groq_models: str = "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b"
+    groq_stt_model: str = "whisper-large-v3-turbo"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    llama_cloud_api_key: SecretStr | None = None
+    llama_cloud_base_url: str = "https://api.cloud.llamaindex.ai/api/v1"
 
     # MongoDB Atlas
     mongodb_uri: SecretStr | None = None
@@ -108,6 +116,25 @@ class Settings(BaseSettings):
         if not raw:
             raise ConfigurationError("MONGODB_URI is missing or unconfigured in .env.")
         return raw
+
+    @property
+    def groq_candidate_models(self) -> list[str]:
+        """Return deduplicated ordered Groq chat/tool models."""
+        return [m.strip() for m in self.groq_models.split(",") if m.strip()]
+
+    def get_groq_api_key(self) -> str | None:
+        """Return Groq API key if configured, else None."""
+        if not self.groq_api_key:
+            return None
+        raw = self.groq_api_key.get_secret_value().strip()
+        return raw or None
+
+    def get_llama_cloud_api_key(self) -> str | None:
+        """Return LlamaCloud API key if configured, else None."""
+        if not self.llama_cloud_api_key:
+            return None
+        raw = self.llama_cloud_api_key.get_secret_value().strip()
+        return raw or None
 
     def get_elevenlabs_api_key(self) -> str | None:
         """Return ElevenLabs API key if configured, else None."""
