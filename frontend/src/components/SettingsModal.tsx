@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Laptop, Settings2, Smartphone, Trash2, Volume2, X } from "lucide-react";
+import { Laptop, Mail, Settings2, Smartphone, Trash2, Volume2, X } from "lucide-react";
 import { jarvisApi } from "@/lib/api";
 import type {
   BridgeItem,
   DeviceItem,
+  GoogleStatus,
   TTSProvider,
   UserProfile,
   VoiceLanguage,
@@ -20,6 +21,8 @@ interface SettingsModalProps {
   onWakeWordOnlyChange: (enabled: boolean) => void;
   voiceBargeIn: boolean;
   onVoiceBargeInChange: (enabled: boolean) => void;
+  googleStatus?: GoogleStatus | null;
+  onGoogleStatusChanged?: (status: GoogleStatus) => void;
   onUserUpdated: (user: UserProfile) => void;
   onClose: () => void;
 }
@@ -33,6 +36,8 @@ export function SettingsModal({
   onWakeWordOnlyChange,
   voiceBargeIn,
   onVoiceBargeInChange,
+  googleStatus: initialGoogleStatus = null,
+  onGoogleStatusChanged,
   onUserUpdated,
   onClose,
 }: SettingsModalProps) {
@@ -53,16 +58,57 @@ export function SettingsModal({
   const [bridgeName, setBridgeName] = useState("");
   const [bridgeCredsIssued, setBridgeCredsIssued] = useState<string | null>(null);
 
+  // Google Workspace OAuth verification
+  const [googleStatus, setGoogleStatus] = useState<GoogleStatus | null>(initialGoogleStatus);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleNotice, setGoogleNotice] = useState<string | null>(null);
+
   useEffect(() => {
     jarvisApi
       .listDevices(token)
       .then(setDevices)
       .catch(() => setDevices([]));
     jarvisApi
-      .listBridges(token)
-      .then(setBridges)
-      .catch(() => setBridges([]));
-  }, [token]);
+      .getGoogleStatus(token)
+      .then((st) => {
+        setGoogleStatus(st);
+        onGoogleStatusChanged?.(st);
+      })
+      .catch(() => {});
+
+    const refreshBridges = () => {
+      jarvisApi
+        .listBridges(token)
+        .then(setBridges)
+        .catch(() => {});
+    };
+    refreshBridges();
+    const bridgeTimer = setInterval(refreshBridges, 3000);
+    return () => clearInterval(bridgeTimer);
+  }, [token, onGoogleStatusChanged]);
+
+  useEffect(() => {
+    const onWindowMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; message?: string; email?: string } | null;
+      if (!data?.type) return;
+      if (data.type === "jarvis_google_connected") {
+        setGoogleNotice(
+          data.email ? `Google verified cleanly (${data.email}).` : "Google account verified."
+        );
+        jarvisApi
+          .getGoogleStatus(token)
+          .then((st) => {
+            setGoogleStatus(st);
+            onGoogleStatusChanged?.(st);
+          })
+          .catch(() => {});
+      } else if (data.type === "jarvis_google_error") {
+        setGoogleNotice(data.message || "Google verification was cancelled or blocked.");
+      }
+    };
+    window.addEventListener("message", onWindowMessage);
+    return () => window.removeEventListener("message", onWindowMessage);
+  }, [token, onGoogleStatusChanged]);
 
   async function handleSavePreferences(e: FormEvent) {
     e.preventDefault();
@@ -114,6 +160,41 @@ export function SettingsModal({
   async function handleDeleteBridge(bridgeId: string) {
     await jarvisApi.deleteBridge(token, bridgeId);
     setBridges((prev) => prev.filter((b) => b.bridge_id !== bridgeId));
+  }
+
+  async function handleStartGoogleVerify() {
+    setGoogleBusy(true);
+    setGoogleNotice(null);
+    try {
+      const { auth_url } = await jarvisApi.getGoogleAuthUrl(token);
+      const popup = window.open(
+        auth_url,
+        "jarvisGoogleOAuth",
+        "width=520,height=700,noopener=no"
+      );
+      if (!popup) {
+        window.location.href = auth_url;
+      }
+    } catch (err) {
+      setGoogleNotice(err instanceof Error ? err.message : "Could not start Google verification.");
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
+
+  async function handleDisconnectGoogle() {
+    setGoogleBusy(true);
+    setGoogleNotice(null);
+    try {
+      const updated = await jarvisApi.disconnectGoogle(token);
+      setGoogleStatus(updated);
+      onGoogleStatusChanged?.(updated);
+      setGoogleNotice("Google account disconnected.");
+    } catch {
+      setGoogleNotice("Failed to disconnect Google account.");
+    } finally {
+      setGoogleBusy(false);
+    }
   }
 
   return (
@@ -254,6 +335,72 @@ export function SettingsModal({
             </div>
           </form>
 
+          {/* Google Workspace OAuth */}
+          <div className="space-y-3 border-t border-slate-800 pt-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-cyan-300">
+                <Mail className="h-4 w-4" />
+                Google Workspace (Gmail &amp; Calendar)
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                  googleStatus?.connected
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-slate-800 text-slate-400"
+                }`}
+              >
+                {googleStatus?.connected
+                  ? googleStatus.has_refresh_token
+                    ? "Verified • Offline"
+                    : "Connected"
+                  : googleStatus?.configured
+                    ? "Ready to Verify"
+                    : "Not Configured"}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2.5 text-xs">
+              <div>
+                <p className="font-medium text-slate-200">
+                  {googleStatus?.connected
+                    ? googleStatus.email || "Google Account Linked"
+                    : "Authorize Gmail & Calendar Read Access"}
+                </p>
+                <p className="font-mono text-[10px] text-slate-400">
+                  {googleStatus?.project_id
+                    ? `Project: ${googleStatus.project_id}`
+                    : "Offline consent saves persistent refresh token"}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={googleBusy || !googleStatus?.configured}
+                  onClick={handleStartGoogleVerify}
+                  className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                >
+                  {googleBusy
+                    ? "Opening..."
+                    : googleStatus?.connected
+                      ? "Re-verify"
+                      : "Verify Google"}
+                </button>
+                {googleStatus?.connected && (
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={handleDisconnectGoogle}
+                    className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {googleNotice && <p className="text-xs text-cyan-300">{googleNotice}</p>}
+          </div>
+
           {/* Phase 4 Mobile Companion Devices */}
           <div className="space-y-3 border-t border-slate-800 pt-5">
             <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-cyan-300">
@@ -337,9 +484,15 @@ export function SettingsModal({
             </form>
 
             {bridgeCredsIssued && (
-              <pre className="overflow-x-auto rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 font-mono text-[11px] text-amber-200">
-                {`# Paste into windows_bridge/.env (shown once):\n${bridgeCredsIssued}`}
-              </pre>
+              <div className="space-y-1.5">
+                <pre className="overflow-x-auto rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 font-mono text-[11px] text-amber-200">
+                  {`# Paste into windows_bridge/.env (shown once):\n${bridgeCredsIssued}`}
+                </pre>
+                <p className="text-[11px] text-amber-200/80">
+                  Next: run <code className="text-cyan-300">windows_bridge\start_jarvis_bridge.bat</code>{" "}
+                  to bring this PC online.
+                </p>
+              </div>
             )}
 
             <div className="space-y-1.5">

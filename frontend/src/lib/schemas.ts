@@ -218,3 +218,21 @@ export const HealthResponseSchema = z.object({
   tools_registered: z.number(),
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+export const GoogleStatusSchema = z.object({
+  configured: z.boolean(),
+  connected: z.boolean(),
+  email: z.string().nullable().optional(),
+  name: z.string().nullable().optional(),
+  project_id: z.string().nullable().optional(),
+  scopes: z.array(z.string()).default([]),
+  expires_at: z.string().nullable().optional(),
+  has_refresh_token: z.boolean().default(false),
+});
+export type GoogleStatus = z.infer<typeof GoogleStatusSchema>;
+
+export const GoogleAuthUrlResponseSchema = z.object({
+  auth_url: z.string(),
+  redirect_uri: z.string(),
+});
+export type GoogleAuthUrlResponse = z.infer<typeof GoogleAuthUrlResponseSchema>;

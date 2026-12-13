@@ -10,6 +10,8 @@ import {
   ChatTurnResponseSchema,
   DeviceRegisterResponseSchema,
   DeviceSchema,
+  GoogleAuthUrlResponseSchema,
+  GoogleStatusSchema,
   HealthResponseSchema,
   MemoryItemSchema,
   MemorySearchResponseSchema,
@@ -26,6 +28,8 @@ import {
   type ChatTurnResponse,
   type DeviceItem,
   type DeviceRegisterResponse,
+  type GoogleAuthUrlResponse,
+  type GoogleStatus,
   type HealthResponse,
   type MemoryCategory,
   type MemoryItem,
@@ -470,5 +474,17 @@ export const jarvisApi = {
     if (!response.ok) {
       throw new ApiClientError("Failed to delete bridge", response.status);
     }
+  },
+
+  getGoogleStatus(token: string): Promise<GoogleStatus> {
+    return requestJson("/google/status", GoogleStatusSchema, {}, token);
+  },
+
+  getGoogleAuthUrl(token: string): Promise<GoogleAuthUrlResponse> {
+    return requestJson("/google/auth/url", GoogleAuthUrlResponseSchema, {}, token);
+  },
+
+  disconnectGoogle(token: string): Promise<GoogleStatus> {
+    return requestJson("/google/disconnect", GoogleStatusSchema, { method: "POST" }, token);
   },
 };

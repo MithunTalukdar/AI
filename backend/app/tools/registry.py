@@ -14,6 +14,7 @@ from app.services.memory_service import MemoryService
 if TYPE_CHECKING:
     from app.services.antigravity_reviewer import AntigravityReviewer
     from app.services.bridge_service import BridgeService
+    from app.services.google_service import GoogleWorkspaceService
 
 
 @dataclass(slots=True)
@@ -26,6 +27,7 @@ class ToolContext:
     device_service: DeviceService
     bridge_service: "BridgeService | None" = None
     antigravity_reviewer: "AntigravityReviewer | None" = None
+    google_service: "GoogleWorkspaceService | None" = None
     approval_id: str | None = None
 
 

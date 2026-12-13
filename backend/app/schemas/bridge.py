@@ -7,6 +7,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 BridgeCommandType = Literal[
     "open_app",
+    "manage_window",
+    "browser_action",
+    "search_files",
+    "open_file",
+    "manage_file",
+    "set_volume",
+    "set_brightness",
+    "media_control",
+    "system_status",
     "run_powershell",
     "delegate_to_antigravity",
     "system_info",

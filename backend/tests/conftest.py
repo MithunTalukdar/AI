@@ -114,13 +114,23 @@ class InMemoryAsyncCollection:
         matched = [d for d in self.docs if _matches(d, filt)]
         return InMemoryAsyncCursor(matched)
 
-    async def update_one(self, filt: dict[str, Any], update: dict[str, Any]) -> _UpdateResult:
+    async def update_one(
+        self, filt: dict[str, Any], update: dict[str, Any], upsert: bool = False
+    ) -> _UpdateResult:
         for d in self.docs:
             if _matches(d, filt):
                 if "$set" in update:
                     for k, v in update["$set"].items():
                         d[k] = deepcopy(v)
                 return _UpdateResult(matched_count=1, modified_count=1)
+        if upsert:
+            new_doc = {k: deepcopy(v) for k, v in filt.items() if not k.startswith("$")}
+            if "$set" in update:
+                for k, v in update["$set"].items():
+                    new_doc[k] = deepcopy(v)
+            new_doc.setdefault("_id", uuid4().hex)
+            self.docs.append(new_doc)
+            return _UpdateResult(matched_count=0, modified_count=1)
         return _UpdateResult(matched_count=0, modified_count=0)
 
     async def delete_one(self, filt: dict[str, Any]) -> _DeleteResult:
@@ -245,6 +255,10 @@ class InMemoryDatabaseManager:
     def bridges(self) -> InMemoryAsyncCollection:
         return self.db["bridges"]
 
+    @property
+    def oauth_tokens(self) -> InMemoryAsyncCollection:
+        return self.db["oauth_tokens"]
+
 
 class FakeGeminiService:
     """Deterministic fake Gemini 4 Hydrogen + Embedding + Audio Transcription client."""
@@ -353,6 +367,10 @@ def test_settings() -> Settings:
         mongodb_db_name="jarvis_test",
         elevenlabs_api_key=None,
         default_tts_provider="auto",
+        google_oauth_credentials_path=None,
+        google_client_id=None,
+        google_client_secret=None,
+        bridge_secret=None,
     )
 
 

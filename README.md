@@ -170,19 +170,29 @@ npm run build
 
 ---
 
-## Phase 2: Windows 11 Bridge & Cloudflare Tunnel Setup
+## Phase 2: Full Windows 11 Laptop Control & Bridge Setup
 
 See [windows_bridge/README.md](windows_bridge/README.md) for complete setup instructions covering:
-- Registering your laptop bridge token in **Settings -> Windows 11 Bridge** (`POST /api/v1/bridge/register`)
-- Exposing `/backend` and `/frontend` securely over `https://` / `wss://` with **Cloudflare Tunnel (`cloudflared`)**
-- Running `delegate_to_antigravity(task, workspace_path)` (max 2-round Gemini review loop), `open_windows_app`, and `run_powershell`
-- Enabling optional hands-free `"Hey Jarvis"` detection via `openWakeWord`
+- **Zero-friction pairing:** Set matching `BRIDGE_SECRET` in `backend\.env` and `windows_bridge\.env` (or register a bridge token in **Settings -> Windows 11 Bridge**), then double-click `start_jarvis_bridge.bat`
+- **Direct App & Window Control (`app_control.py`):** `open_app` (Start Menu / Registry App Paths / UWP lookup) & `manage_window` (`pygetwindow` focus, minimize, maximize, close)
+- **Chrome Tab Control & Cyan Highlighting (`browser_control.py`):** Launch Chrome via `windows_bridge\launch_jarvis_chrome.bat` (`--remote-debugging-port=9222`) to open URLs, search Google/YouTube, list/switch/close tabs, and visually highlight text or elements in glowing cyan
+- **File Search & Organization (`file_control.py`):** `search_files`, `open_file_or_folder`, and approval-gated `create_or_organize_file`
+- **Audio, Display, Media & System Telemetry (`system_control.py`):** `set_volume` (`pycaw`), `set_brightness` (`screen-brightness-control`), `media_control`, `get_system_status` (`psutil`), and approval-gated `run_powershell`
+- **Coding Agent (`coding_agent.py`):** `delegate_to_antigravity` creates projects cleanly, runs `agy` CLI, opens in VS Code, and launches local preview in Chrome automatically
+
+Quick start (Windows PowerShell):
 
 ```powershell
 cd d:\jarves\windows_bridge
-uv sync --extra dev
+uv sync --extra dev          # or: pip install -e ".[dev]"
+Copy-Item .env.example .env  # set matching BRIDGE_SECRET from backend\.env
 .\.venv\Scripts\pytest.exe -v
-.\.venv\Scripts\jarvis-bridge.exe
+
+# Start the local bridge (or double-click start_jarvis_bridge.bat)
+.\start_jarvis_bridge.ps1
+
+# Launch Chrome with CDP port 9222 for tab control & glowing cyan highlighting
+.\launch_jarvis_chrome.bat
 ```
 
 ---

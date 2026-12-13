@@ -1,4 +1,4 @@
-"""Shared WebSocket protocol contracts for the Phase 2 Windows Bridge."""
+"""Shared WebSocket protocol contracts for the Windows 11 Bridge."""
 
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -7,6 +7,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 BridgeCommandType = Literal[
     "open_app",
+    "manage_window",
+    "browser_action",
+    "search_files",
+    "open_file",
+    "manage_file",
+    "set_volume",
+    "set_brightness",
+    "media_control",
+    "system_status",
     "run_powershell",
     "delegate_to_antigravity",
     "system_info",

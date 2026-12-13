@@ -103,3 +103,7 @@ class MongoDatabaseManager:
     @property
     def bridges(self) -> AsyncCollection[dict[str, Any]]:
         return self.db["bridges"]
+
+    @property
+    def oauth_tokens(self) -> AsyncCollection[dict[str, Any]]:
+        return self.db["oauth_tokens"]

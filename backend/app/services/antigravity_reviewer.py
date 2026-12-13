@@ -49,7 +49,9 @@ class AntigravityReviewer:
         user_id: str,
         session_id: str,
         task: str,
-        workspace_path: str,
+        workspace_path: str | None = None,
+        project_name: str | None = None,
+        open_in_vscode: bool = True,
         approval_id: str,
     ) -> dict[str, Any]:
         """Dispatch Antigravity task and run a capped max-2-round review with Gemini."""
@@ -58,6 +60,7 @@ class AntigravityReviewer:
         current_task = task
         final_summary = ""
         final_passed = False
+        target_label = workspace_path or project_name or "__project__"
 
         for round_num in range(1, max_rounds + 1):
             await self._bus.emit(
@@ -65,15 +68,24 @@ class AntigravityReviewer:
                 session_id=session_id,
                 event_type="tool_started",
                 title=f"Antigravity Round {round_num}/{max_rounds}: running in workspace",
-                detail={"workspace_path": workspace_path, "round": round_num},
+                detail={
+                    "workspace_path": workspace_path,
+                    "project_name": project_name,
+                    "round": round_num,
+                },
                 status="running",
             )
 
             bridge_res = await self._bridge.send_command(
                 user_id=user_id,
                 command_type="delegate_to_antigravity",
-                target=workspace_path,
-                arguments={"task": current_task, "round": round_num},
+                target=workspace_path or "__project__",
+                arguments={
+                    "task": current_task,
+                    "round": round_num,
+                    "project_name": project_name,
+                    "open_in_vscode": open_in_vscode,
+                },
                 approval_id=approval_id,
                 timeout_seconds=self._settings.bridge_antigravity_timeout_seconds,
             )
@@ -81,14 +93,14 @@ class AntigravityReviewer:
             if bridge_res.output.get("bridge_offline"):
                 return {
                     "status": "bridge_offline",
-                    "workspace_path": workspace_path,
+                    "workspace_path": target_label,
                     "rounds_executed": 0,
                     "message": bridge_res.error_message,
                 }
 
             review = await self._review_round(
                 original_task=task,
-                workspace_path=workspace_path,
+                workspace_path=str(bridge_res.output.get("workspace") or target_label),
                 round_num=round_num,
                 bridge_result=bridge_res,
             )
@@ -126,9 +138,15 @@ class AntigravityReviewer:
                 "Please address the feedback above concisely inside the workspace."
             )
 
+        resolved_workspace = (
+            str(rounds_log[-1]["output"].get("workspace"))
+            if rounds_log and isinstance(rounds_log[-1].get("output"), dict)
+            and rounds_log[-1]["output"].get("workspace")
+            else target_label
+        )
         return {
             "status": "completed" if final_passed else "completed_with_warnings",
-            "workspace_path": workspace_path,
+            "workspace_path": resolved_workspace,
             "rounds_executed": len(rounds_log),
             "review_passed": final_passed,
             "summary": final_summary,

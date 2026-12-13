@@ -7,7 +7,18 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import approvals, auth, bridge, chat, devices, health, memories, voice, ws
+from app.api.v1 import (
+    approvals,
+    auth,
+    bridge,
+    chat,
+    devices,
+    google_auth,
+    health,
+    memories,
+    voice,
+    ws,
+)
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
@@ -19,6 +30,7 @@ from app.services.bridge_service import BridgeService
 from app.services.device_service import DeviceService
 from app.services.event_bus import EventBus
 from app.services.gemini_client import GeminiService
+from app.services.google_service import GoogleWorkspaceService
 from app.services.memory_service import MemoryService
 from app.services.orchestrator import JarvisOrchestrator
 from app.services.voice_service import VoiceService
@@ -89,6 +101,7 @@ def create_app(
     approval_service = ApprovalService(db_manager)
     device_service = DeviceService(db_manager)
     bridge_service = BridgeService(db_manager, settings)
+    google_service = GoogleWorkspaceService(db_manager, settings)
     antigravity_reviewer = AntigravityReviewer(
         settings=settings,
         model_caller=gemini_service,
@@ -107,6 +120,7 @@ def create_app(
         event_bus=event_bus,
         bridge_service=bridge_service,
         antigravity_reviewer=antigravity_reviewer,
+        google_service=google_service,
     )
 
     app.state.settings = settings
@@ -118,6 +132,7 @@ def create_app(
     app.state.approval_service = approval_service
     app.state.device_service = device_service
     app.state.bridge_service = bridge_service
+    app.state.google_service = google_service
     app.state.antigravity_reviewer = antigravity_reviewer
     app.state.voice_service = voice_service
     app.state.tool_registry = tool_registry
@@ -132,6 +147,7 @@ def create_app(
     app.include_router(voice.router, prefix=api_prefix)
     app.include_router(devices.router, prefix=api_prefix)
     app.include_router(bridge.router, prefix=api_prefix)
+    app.include_router(google_auth.router, prefix=api_prefix)
     app.include_router(ws.router, prefix=api_prefix)
 
     return app

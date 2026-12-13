@@ -144,29 +144,41 @@ async def bridge_websocket(websocket: WebSocket) -> None:
 
     bridge_id = websocket.headers.get("x-bridge-id")
     raw_token = websocket.headers.get("x-bridge-token")
+    shared_secret = websocket.headers.get("x-bridge-secret")
+    hostname: str | None = websocket.headers.get("x-bridge-hostname")
     if not raw_token:
         auth_header = websocket.headers.get("authorization", "")
         if auth_header.lower().startswith("bearer "):
             raw_token = auth_header[7:].strip()
 
-    hostname: str | None = None
-    if not bridge_id or not raw_token:
+    if not shared_secret and (not bridge_id or not raw_token):
         try:
             first_msg = await asyncio.wait_for(websocket.receive_json(), timeout=10.0)
             if isinstance(first_msg, dict) and first_msg.get("type") == "auth":
-                bridge_id = str(first_msg.get("bridge_id") or "")
+                bridge_id = str(first_msg.get("bridge_id") or bridge_id or "")
                 raw_token = str(first_msg.get("token") or "")
-                hostname = first_msg.get("hostname")
+                shared_secret = str(first_msg.get("secret") or "")
+                hostname = first_msg.get("hostname") or hostname
         except Exception:
             await websocket.close(code=4401, reason="Bridge authentication required")
             return
 
-    if not bridge_id or not raw_token:
-        await websocket.close(code=4401, reason="Missing bridge credentials")
-        return
-
+    resolved_id = (bridge_id or "win11_master_pc").strip()
     try:
-        doc = await bridge_service.authenticate_ws(bridge_id=bridge_id, raw_token=raw_token)
+        if shared_secret:
+            doc = await bridge_service.authenticate_with_secret(
+                raw_secret=shared_secret,
+                bridge_id=resolved_id,
+                hostname=str(hostname) if hostname else None,
+            )
+            bridge_id = str(doc["bridge_id"])
+        else:
+            if not bridge_id or not raw_token:
+                await websocket.close(code=4401, reason="Missing bridge credentials")
+                return
+            doc = await bridge_service.authenticate_ws(
+                bridge_id=bridge_id, raw_token=raw_token
+            )
     except (AuthenticationError, NotFoundError):
         await websocket.close(code=4401, reason="Unauthorized bridge")
         return

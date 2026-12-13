@@ -275,3 +275,112 @@ def test_bridge_websocket_auth_heartbeat_and_voice_command(
             assert reply["request_id"] == "voc_1"
             assert reply["transcript"] == "What is the status?"
             assert "nominal" in reply["reply_text"]
+
+
+@pytest.mark.asyncio
+async def test_bridge_secret_auth_and_destructive_tool_gates(
+    test_settings: Any,
+    db_manager: Any,
+    fake_gemini: FakeGeminiService,
+) -> None:
+    from app.main import create_app
+    from app.tools.factory import build_default_tool_registry
+    from app.tools.windows_tools import is_destructive_file_action
+
+    # Verify strict file action classification
+    assert is_destructive_file_action("mkdir") is False
+    assert is_destructive_file_action("create") is False
+    assert is_destructive_file_action("append") is False
+    assert is_destructive_file_action("delete") is True
+    assert is_destructive_file_action("overwrite") is True
+    assert is_destructive_file_action("move") is True
+    assert is_destructive_file_action("rename") is True
+
+    registry = build_default_tool_registry(test_settings)
+
+    def needs_approval(tool_name: str, args: dict[str, Any]) -> bool:
+        tool = registry.get(tool_name)
+        assert tool is not None, f"Missing tool {tool_name}"
+        return tool.should_require_approval(args)
+
+    assert needs_approval("open_app", {"app_name": "spotify"}) is False
+    assert needs_approval("open_app", {"app_name": "C:\\Tools\\bad.exe"}) is True
+    assert needs_approval("manage_window", {"action": "focus", "app_name": "chrome"}) is False
+    assert needs_approval("manage_window", {"action": "close", "app_name": "chrome"}) is True
+    assert (
+        needs_approval(
+            "browser_control", {"action": "highlight", "selector_or_text": "Docs"}
+        )
+        is False
+    )
+    assert needs_approval("search_files", {"query": "resume"}) is False
+    assert needs_approval("set_volume", {"level": 45, "action": "set"}) is False
+    assert needs_approval("set_brightness", {"level": 70}) is False
+    assert needs_approval("media_control", {"action": "play_pause"}) is False
+    assert needs_approval("get_system_status", {}) is False
+    assert (
+        needs_approval(
+            "create_or_organize_file",
+            {"action": "delete", "path": "D:\\temp\\a.txt"},
+        )
+        is True
+    )
+    assert (
+        needs_approval(
+            "create_or_organize_file",
+            {"action": "overwrite", "path": "D:\\temp\\a.txt", "content": "x"},
+        )
+        is True
+    )
+    assert needs_approval("run_powershell", {"command": "Restart-Computer"}) is True
+
+    # Shared BRIDGE_SECRET WebSocket authentication
+    secret_settings = test_settings.model_copy(
+        update={"bridge_secret": "shared-bridge-secret-xyz"}
+    )
+    app = create_app(
+        settings_override=secret_settings,
+        db_manager_override=db_manager,
+        gemini_service_override=fake_gemini,
+    )
+    with TestClient(app) as sync_client:
+        setup = sync_client.post(
+            "/api/v1/auth/setup",
+            json={"username": "secret_owner", "password": "StrongPassword123!"},
+        )
+        headers = {"Authorization": f"Bearer {setup.json()['access_token']}"}
+
+        with sync_client.websocket_connect(
+            "/api/v1/bridge/ws",
+            headers={"X-Bridge-Secret": "wrong-secret", "X-Bridge-Id": "win11_pc"},
+        ) as bad_ws:
+            with pytest.raises(WebSocketDisconnect):
+                bad_ws.receive_json()
+
+        with sync_client.websocket_connect(
+            "/api/v1/bridge/ws",
+            headers={
+                "X-Bridge-Secret": "shared-bridge-secret-xyz",
+                "X-Bridge-Id": "win11_master_pc",
+                "X-Bridge-Hostname": "WIN11-STUDIO",
+            },
+        ) as ws:
+            assert ws.receive_json() == {"type": "connected", "bridge_id": "win11_master_pc"}
+            listed = sync_client.get("/api/v1/bridge", headers=headers).json()
+            assert listed[0]["bridge_id"] == "win11_master_pc"
+            assert listed[0]["status"] == "online"
+
+        # End-to-end HITL pause on destructive delete file tool
+        fake_gemini.queue_function_call_response(
+            [("create_or_organize_file", {"action": "delete", "path": "D:\\temp\\secret.txt"})],
+            thought_signature=b"sig_del_file",
+        )
+        res = sync_client.post(
+            "/api/v1/chat/message",
+            headers=headers,
+            json={"message": "Delete D:\\temp\\secret.txt"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["status"] == "awaiting_approval"
+        assert body["pending_approvals"][0]["tool_name"] == "create_or_organize_file"

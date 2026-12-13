@@ -22,6 +22,7 @@ const WsIncomingSchema = z.discriminatedUnion("type", [
 
 export interface WsHandlers {
   onStatusChange?: (connected: boolean) => void;
+  onBridgeStatus?: (data: { bridge_id: string; status: "online" | "offline" }) => void;
   onActivity?: (activity: AgentActivity) => void;
   onAssistantPush?: (message: ChatMessage) => void;
 }
@@ -73,6 +74,10 @@ export class JarvisSocketClient {
         const msg = parsed.data;
         if (msg.type === "connected") {
           this.handlers.onStatusChange?.(true);
+          return;
+        }
+        if (msg.type === "bridge_status") {
+          this.handlers.onBridgeStatus?.(msg.data);
           return;
         }
         if (msg.type === "agent_activity") {

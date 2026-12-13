@@ -1,7 +1,9 @@
 """Application configuration powered by Pydantic Settings v2."""
 
+import json
 from functools import lru_cache
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -70,6 +72,15 @@ class Settings(BaseSettings):
     bridge_antigravity_timeout_seconds: float = Field(default=300.0, ge=30.0, le=1800.0)
     bridge_max_review_rounds: int = Field(default=2, ge=1, le=2)
     powershell_auto_approve_readonly: bool = True
+    bridge_secret: SecretStr | None = None
+
+    # Google OAuth 2.0 (Gmail & Calendar)
+    google_oauth_credentials_path: str | None = "credentials/google_client_secret.json"
+    google_client_id: SecretStr | None = None
+    google_client_secret: SecretStr | None = None
+    google_project_id: str | None = None
+    google_oauth_redirect_uri: str = "http://localhost:8000/api/v1/google/auth/callback"
+    google_frontend_return_url: str = "http://localhost:3001"
 
     @field_validator("gemini_model", "embedding_model", "mongodb_db_name", mode="before")
     @classmethod
@@ -142,6 +153,71 @@ class Settings(BaseSettings):
             return None
         raw = self.elevenlabs_api_key.get_secret_value().strip()
         return raw or None
+
+    def get_bridge_secret(self) -> str | None:
+        """Return optional shared Windows Bridge secret if configured."""
+        if not self.bridge_secret:
+            return None
+        val = (
+            self.bridge_secret.get_secret_value()
+            if isinstance(self.bridge_secret, SecretStr)
+            else str(self.bridge_secret)
+        )
+        raw = val.strip()
+        return raw or None
+
+    def get_google_oauth_client(self) -> dict[str, Any] | None:
+        """Load Google OAuth Desktop/Web client credentials from JSON file or env."""
+        payload: dict[str, Any] = {}
+        raw_path = (self.google_oauth_credentials_path or "").strip()
+        if raw_path:
+            candidate = Path(raw_path)
+            if not candidate.is_absolute():
+                backend_root = Path(__file__).resolve().parents[2]
+                candidate = (
+                    candidate if candidate.exists() else (backend_root / candidate)
+                )
+            if candidate.exists() and candidate.is_file():
+                try:
+                    raw_json = json.loads(candidate.read_text(encoding="utf-8"))
+                    if isinstance(raw_json, dict):
+                        section = raw_json.get("installed") or raw_json.get("web") or raw_json
+                        if isinstance(section, dict):
+                            payload = dict(section)
+                except (OSError, ValueError):
+                    payload = {}
+
+        env_id = (
+            self.google_client_id.get_secret_value().strip()
+            if self.google_client_id
+            else ""
+        )
+        env_secret = (
+            self.google_client_secret.get_secret_value().strip()
+            if self.google_client_secret
+            else ""
+        )
+
+        client_id = env_id or str(payload.get("client_id") or "").strip()
+        client_secret = env_secret or str(payload.get("client_secret") or "").strip()
+        if not client_id or not client_secret:
+            return None
+
+        return {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "project_id": (
+                (self.google_project_id or "").strip()
+                or str(payload.get("project_id") or "").strip()
+            ),
+            "auth_uri": str(
+                payload.get("auth_uri") or "https://accounts.google.com/o/oauth2/auth"
+            ),
+            "token_uri": str(
+                payload.get("token_uri") or "https://oauth2.googleapis.com/token"
+            ),
+            "redirect_uri": self.google_oauth_redirect_uri.strip(),
+        }
 
 
 @lru_cache(maxsize=1)

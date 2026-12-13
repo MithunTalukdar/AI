@@ -83,3 +83,10 @@ async def ensure_indexes(db: Any) -> None:
         [("user_id", ASCENDING), ("status", ASCENDING)],
         name="idx_bridges_user_status",
     )
+
+    # 9. Persistent OAuth tokens (Google Workspace, etc.)
+    await db["oauth_tokens"].create_index(
+        [("user_id", ASCENDING), ("provider", ASCENDING)],
+        unique=True,
+        name="idx_oauth_user_provider_unique",
+    )

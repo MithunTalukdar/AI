@@ -13,6 +13,7 @@ from app.services.auth_service import AuthService
 from app.services.bridge_service import BridgeService
 from app.services.device_service import DeviceService
 from app.services.event_bus import EventBus
+from app.services.google_service import GoogleWorkspaceService
 from app.services.memory_service import MemoryService
 from app.services.orchestrator import JarvisOrchestrator
 from app.services.voice_service import VoiceService
@@ -55,6 +56,10 @@ def get_device_service(request: Request) -> DeviceService:
 
 def get_bridge_service(request: Request) -> BridgeService:
     return request.app.state.bridge_service
+
+
+def get_google_service(request: Request) -> GoogleWorkspaceService:
+    return request.app.state.google_service
 
 
 def get_event_bus(request: Request) -> EventBus:

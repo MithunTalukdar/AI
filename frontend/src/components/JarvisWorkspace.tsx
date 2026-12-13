@@ -7,6 +7,7 @@ import {
   Brain,
   History,
   Keyboard,
+  Laptop,
   Lock,
   MessageSquare,
   MessageSquarePlus,
@@ -30,6 +31,7 @@ import {
   type ApprovalRequest,
   type ChatMessage,
   type ChatTurnResponse,
+  type GoogleStatus,
   type MemoryItem,
   type SessionSummary,
   type UserProfile,
@@ -111,8 +113,9 @@ export function JarvisWorkspace({
   // HUD Telemetry & Module State
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [dbConnected, setDbConnected] = useState(true);
-  const [toolsCount, setToolsCount] = useState(9);
+  const [toolsCount, setToolsCount] = useState(20);
   const [bridgeOnlineCount, setBridgeOnlineCount] = useState(0);
+  const [googleStatus, setGoogleStatus] = useState<GoogleStatus | null>(null);
   const [uptimeSeconds, setUptimeSeconds] = useState(0);
   const [networkLabel, setNetworkLabel] = useState("SECURE • LOCALHOST:3001");
 
@@ -223,11 +226,27 @@ export function JarvisWorkspace({
     };
     window.addEventListener("pointerdown", resumeAudioOnInteraction, { once: true });
     window.addEventListener("keydown", resumeAudioOnInteraction, { once: true });
+
+    const onOAuthMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; email?: string; message?: string } | null;
+      if (!data?.type) return;
+      if (data.type === "jarvis_google_connected") {
+        setHudActivityText(
+          data.email ? `GOOGLE VERIFIED • ${data.email.toUpperCase()}` : "GOOGLE VERIFIED"
+        );
+        jarvisApi.getGoogleStatus(token).then(setGoogleStatus).catch(() => {});
+      } else if (data.type === "jarvis_google_error") {
+        setErrorBanner(data.message || "Google verification cancelled or blocked.");
+      }
+    };
+    window.addEventListener("message", onOAuthMessage);
+
     return () => {
       window.removeEventListener("pointerdown", resumeAudioOnInteraction);
       window.removeEventListener("keydown", resumeAudioOnInteraction);
+      window.removeEventListener("message", onOAuthMessage);
     };
-  }, []);
+  }, [token]);
 
   // Uptime ticker & live health latency probe
   useEffect(() => {
@@ -238,15 +257,19 @@ export function JarvisWorkspace({
     const probeTelemetry = async () => {
       try {
         const t0 = performance.now();
-        const [health, bridgeList] = await Promise.all([
+        const [health, bridgeList, gStatus] = await Promise.all([
           jarvisApi.getHealth(),
           jarvisApi.listBridges(token).catch(() => []),
+          jarvisApi.getGoogleStatus(token).catch(() => null),
         ]);
         const ping = Math.max(1, Math.round(performance.now() - t0));
         setLatencyMs(ping);
         setDbConnected(health.db_connected);
         setToolsCount(health.tools_registered);
         setBridgeOnlineCount(bridgeList.filter((b) => b.status === "online").length);
+        if (gStatus) {
+          setGoogleStatus(gStatus);
+        }
       } catch {
         setLatencyMs(null);
       }
@@ -942,6 +965,15 @@ export function JarvisWorkspace({
   useEffect(() => {
     const client = new JarvisSocketClient(token, {
       onStatusChange: setWsConnected,
+      onBridgeStatus: (data) => {
+        setBridgeOnlineCount((prev) =>
+          data.status === "online" ? Math.max(1, prev) : Math.max(0, prev - 1)
+        );
+        jarvisApi
+          .listBridges(token)
+          .then((list) => setBridgeOnlineCount(list.filter((b) => b.status === "online").length))
+          .catch(() => {});
+      },
       onActivity: (activity) => {
         setActivities((prev) =>
           prev.some((a) => a.event_id === activity.event_id) ? prev : [...prev, activity]
@@ -1150,6 +1182,20 @@ export function JarvisWorkspace({
               </p>
             </div>
           </div>
+
+          <div className="hidden h-7 w-px bg-cyan-500/20 md:block" />
+
+          <div
+            title="Windows 11 Local Bridge Connection"
+            className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider md:flex ${
+              bridgeOnlineCount > 0
+                ? "border-emerald-400/45 bg-emerald-500/12 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.22)]"
+                : "border-slate-700/80 bg-slate-900/75 text-slate-400"
+            }`}
+          >
+            <Laptop className="h-3 w-3" />
+            <span>PC Bridge: {bridgeOnlineCount > 0 ? "Online" : "Offline"}</span>
+          </div>
         </div>
 
         {/* Top-Right Glass Pill Action Bar */}
@@ -1294,6 +1340,7 @@ export function JarvisWorkspace({
           <div className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]">
             <ConnectedModulesCard
               bridgeOnlineCount={bridgeOnlineCount}
+              googleConnected={Boolean(googleStatus?.connected)}
               toolsCount={toolsCount}
               pendingApprovalsCount={pendingApprovals.length}
               uptimeLabel={formatUptime(uptimeSeconds)}
@@ -1303,6 +1350,23 @@ export function JarvisWorkspace({
               latencyMs={latencyMs}
               activities={activities}
               onOpenSettings={() => setShowSettings(true)}
+              onVerifyGoogle={() => {
+                void jarvisApi
+                  .getGoogleAuthUrl(token)
+                  .then(({ auth_url }) => {
+                    const popup = window.open(
+                      auth_url,
+                      "jarvisGoogleOAuth",
+                      "width=520,height=700,noopener=no"
+                    );
+                    if (!popup) window.location.href = auth_url;
+                  })
+                  .catch((err) => {
+                    setErrorBanner(
+                      err instanceof Error ? err.message : "Could not start Google verification."
+                    );
+                  });
+              }}
               onOpenActivity={() => setShowActivityDrawer(true)}
               onPrefillCommand={(draft) => handleOpenTypePopup(draft)}
             />
@@ -1539,6 +1603,8 @@ export function JarvisWorkspace({
           }}
           voiceBargeIn={voiceBargeIn}
           onVoiceBargeInChange={setVoiceBargeIn}
+          googleStatus={googleStatus}
+          onGoogleStatusChanged={setGoogleStatus}
           onUserUpdated={setUser}
           onClose={() => setShowSettings(false)}
         />

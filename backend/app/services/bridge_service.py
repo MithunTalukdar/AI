@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import secrets
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -123,6 +124,42 @@ class BridgeService:
             raise NotFoundError(f"Windows Bridge '{bridge_id}' is not registered.")
         if not verify_device_token(raw_token, doc.get("bridge_token_hash", "")):
             raise AuthenticationError("Invalid Windows Bridge token.")
+        return doc
+
+    async def authenticate_with_secret(
+        self,
+        *,
+        raw_secret: str,
+        bridge_id: str,
+        hostname: str | None = None,
+    ) -> dict[str, Any]:
+        """Authenticate local Windows Bridge via shared BRIDGE_SECRET in .env."""
+        expected = self._settings.get_bridge_secret()
+        if not expected or not raw_secret or not secrets.compare_digest(raw_secret, expected):
+            raise AuthenticationError("Invalid Windows Bridge shared secret.")
+
+        existing = await self._db.bridges.find_one({"bridge_id": bridge_id})
+        if existing is not None:
+            return existing
+
+        owner = await self._db.users.find_one({})
+        if owner is None:
+            raise NotFoundError("Owner account has not been initialized yet.")
+
+        now = datetime.now(UTC)
+        _, token_hash = generate_bridge_token()
+        doc: dict[str, Any] = {
+            "bridge_id": bridge_id,
+            "user_id": str(owner["user_id"]),
+            "name": hostname or "Windows 11 Master PC",
+            "hostname": hostname,
+            "capabilities": [],
+            "bridge_token_hash": token_hash,
+            "status": "offline",
+            "last_seen_at": None,
+            "created_at": now,
+        }
+        await self._db.bridges.insert_one(doc)
         return doc
 
     async def attach_ws(

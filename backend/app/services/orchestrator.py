@@ -15,6 +15,7 @@ from app.services.approval_service import ApprovalService
 from app.services.bridge_service import BridgeService
 from app.services.device_service import DeviceService
 from app.services.event_bus import EventBus
+from app.services.google_service import GoogleWorkspaceService
 from app.services.memory_service import MemoryService
 from app.tools.registry import ToolContext, ToolRegistry
 
@@ -26,15 +27,20 @@ JARVIS_SYSTEM_INSTRUCTION = (
     "1. Long-Term Memory: Proactively call `search_memory` when recalling personal "
     "preferences, habits, routines, or prior project context would help answer accurately. "
     "When the user reveals durable personal facts or preferences, call `save_memory` cleanly.\n"
-    "2. Windows 11 Bridge & Antigravity: Use `open_windows_app` to launch local apps, "
-    "`run_powershell` for Windows inspection or commands, and `delegate_to_antigravity` when "
-    "asked to build or modify websites/apps in a local workspace.\n"
-    "3. Human-in-the-Loop Safety: Some actions (deleting memories, sending remote mobile "
+    "2. Windows 11 Full Laptop Control: Use `open_app` / `manage_window` for apps & windows; "
+    "`browser_control` for Chrome URLs, Google/YouTube searches, tab switching/closing, and cyan "
+    "on-page highlighting; `search_files`, `open_file_or_folder`, `create_or_organize_file` for "
+    "files; `set_volume`, `set_brightness`, `media_control`, `get_system_status`, `run_powershell` "
+    "for system control; and `delegate_to_antigravity` for coding projects (VS Code + preview).\n"
+    "3. Google Workspace (Gmail & Calendar): When asked about emails, inbox, or schedule/events, "
+    "call `gmail_list_unread` or `calendar_upcoming_events`. If they report not connected, ask "
+    "the user to click Verify Google inside Settings.\n"
+    "4. Human-in-the-Loop Safety: Some actions (deleting memories, sending remote mobile "
     "device actions, delegating coding tasks, or destructive PowerShell commands) require "
     "explicit user approval. Never claim an approval-gated tool completed before receiving "
     "its success tool response. If the user rejects an action, acknowledge gracefully and "
     "offer safe alternatives.\n"
-    "4. Clarity & Conciseness: Reply like a fast, crisp voice assistant — usually 1-3 short "
+    "5. Clarity & Conciseness: Reply like a fast, crisp voice assistant — usually 1-3 short "
     "direct sentences unless detailed output is explicitly asked for. "
     "Support English and Bengali seamlessly when the user speaks or writes in either language."
 )
@@ -69,6 +75,7 @@ class JarvisOrchestrator:
         event_bus: EventBus,
         bridge_service: BridgeService | None = None,
         antigravity_reviewer: AntigravityReviewer | None = None,
+        google_service: GoogleWorkspaceService | None = None,
     ) -> None:
         self._settings = settings
         self._model = model_caller
@@ -79,6 +86,7 @@ class JarvisOrchestrator:
         self._bus = event_bus
         self._bridge = bridge_service
         self._antigravity = antigravity_reviewer
+        self._google = google_service
 
     async def run_turn(
         self,
@@ -453,6 +461,7 @@ class JarvisOrchestrator:
             device_service=self._devices,
             bridge_service=self._bridge,
             antigravity_reviewer=self._antigravity,
+            google_service=self._google,
             approval_id=approval_id,
         )
 

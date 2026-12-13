@@ -12,6 +12,7 @@ import type { AgentActivity } from "@/lib/schemas";
 
 interface ConnectedModulesCardProps {
   bridgeOnlineCount: number;
+  googleConnected?: boolean;
   toolsCount: number;
   pendingApprovalsCount: number;
   uptimeLabel: string;
@@ -21,6 +22,7 @@ interface ConnectedModulesCardProps {
   latencyMs: number | null;
   activities: AgentActivity[];
   onOpenSettings: () => void;
+  onVerifyGoogle?: () => void;
   onOpenActivity: () => void;
   onPrefillCommand: (draft: string) => void;
 }
@@ -41,6 +43,7 @@ function formatLogTime(iso: string): string {
 
 export function ConnectedModulesCard({
   bridgeOnlineCount,
+  googleConnected = false,
   toolsCount,
   pendingApprovalsCount,
   uptimeLabel,
@@ -50,6 +53,7 @@ export function ConnectedModulesCard({
   latencyMs,
   activities,
   onOpenSettings,
+  onVerifyGoogle,
   onOpenActivity,
   onPrefillCommand,
 }: ConnectedModulesCardProps) {
@@ -60,11 +64,16 @@ export function ConnectedModulesCard({
     {
       id: "gmail",
       label: "Gmail Orchestrator",
-      status: "Standby",
-      live: false,
+      status: googleConnected ? "Connected" : "Verify Google",
+      live: googleConnected,
       icon: Mail,
       iconColor: "text-sky-300",
-      onClick: () => onPrefillCommand("Check my unread priority emails"),
+      onClick: () =>
+        googleConnected
+          ? onPrefillCommand("Check my unread emails and upcoming calendar events")
+          : onVerifyGoogle
+            ? onVerifyGoogle()
+            : onOpenSettings(),
     },
     {
       id: "whatsapp",

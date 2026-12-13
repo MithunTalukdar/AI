@@ -1,4 +1,4 @@
-"""Phase 2 Windows 11 Bridge authenticated WebSocket agent."""
+"""Windows 11 Bridge authenticated WebSocket agent and command dispatcher."""
 
 import asyncio
 import base64
@@ -12,9 +12,21 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from windows_bridge.config import BridgeSettings
-from windows_bridge.executors.antigravity import execute_antigravity_task
-from windows_bridge.executors.apps import launch_windows_app
-from windows_bridge.executors.powershell import execute_powershell
+from windows_bridge.executors.app_control import manage_window, open_app
+from windows_bridge.executors.browser_control import execute_browser_action
+from windows_bridge.executors.coding_agent import execute_antigravity_task
+from windows_bridge.executors.file_control import (
+    create_or_organize_file,
+    open_file_or_folder,
+    search_files,
+)
+from windows_bridge.executors.system_control import (
+    execute_powershell,
+    get_system_status,
+    media_control,
+    set_brightness,
+    set_volume,
+)
 from windows_bridge.protocol import (
     BridgeCommand,
     BridgeHeartbeat,
@@ -36,7 +48,20 @@ class WindowsBridgeAgent:
         self._send_lock = asyncio.Lock()
 
     def capabilities(self) -> list[str]:
-        caps = ["open_app", "run_powershell", "delegate_to_antigravity"]
+        caps = [
+            "open_app",
+            "manage_window",
+            "browser_action",
+            "search_files",
+            "open_file",
+            "manage_file",
+            "set_volume",
+            "set_brightness",
+            "media_control",
+            "system_status",
+            "run_powershell",
+            "delegate_to_antigravity",
+        ]
         if self._settings.wakeword_enabled:
             caps.append("wakeword_voice")
         return caps
@@ -44,17 +69,90 @@ class WindowsBridgeAgent:
     async def handle_command(self, command: BridgeCommand) -> BridgeResult:
         """Execute a validated BridgeCommand on this Windows 11 machine."""
         try:
-            if command.command_type == "open_app":
-                args = command.arguments.get("args") or []
+            ctype = command.command_type
+            args = command.arguments
+
+            if ctype == "open_app":
+                cmd_args = args.get("args") or []
                 output = await asyncio.to_thread(
-                    launch_windows_app,
+                    open_app,
                     command.target,
-                    [str(a) for a in args],
+                    [str(a) for a in cmd_args],
                 )
                 return BridgeResult(command_id=command.command_id, status="success", output=output)
 
-            if command.command_type == "run_powershell":
-                working_dir = command.arguments.get("working_dir")
+            if ctype == "manage_window":
+                action = str(args.get("action") or command.target)
+                app_name = str(args.get("app_name") or command.target)
+                output = await asyncio.to_thread(manage_window, action, app_name)
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "browser_action":
+                output = await execute_browser_action(
+                    action=str(args.get("action") or command.target),
+                    url=args.get("url"),
+                    query=args.get("query"),
+                    selector_or_text=args.get("selector_or_text"),
+                    tab_query=args.get("tab_query"),
+                    clear_previous=bool(args.get("clear_previous", True)),
+                    settings=self._settings,
+                )
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "search_files":
+                output = await asyncio.to_thread(
+                    search_files,
+                    command.target,
+                    folder=str(args.get("folder") or "all"),
+                    max_results=int(args.get("max_results") or 20),
+                    settings=self._settings,
+                )
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "open_file":
+                output = await asyncio.to_thread(
+                    open_file_or_folder,
+                    command.target,
+                    open_in=str(args.get("open_in") or "default"),
+                )
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "manage_file":
+                output = await asyncio.to_thread(
+                    create_or_organize_file,
+                    str(args.get("action") or "create"),
+                    path=command.target,
+                    content=args.get("content"),
+                    destination=args.get("destination"),
+                )
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "set_volume":
+                output = await asyncio.to_thread(
+                    set_volume,
+                    level=args.get("level"),
+                    action=str(args.get("action") or "set"),
+                )
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "set_brightness":
+                level = int(args.get("level") if args.get("level") is not None else command.target)
+                output = await asyncio.to_thread(set_brightness, level=level)
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "media_control":
+                output = await asyncio.to_thread(
+                    media_control,
+                    action=str(args.get("action") or command.target),
+                )
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype in {"system_status", "system_info"}:
+                output = await asyncio.to_thread(get_system_status)
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "run_powershell":
+                working_dir = args.get("working_dir")
                 output = await execute_powershell(
                     command.target,
                     working_dir=str(working_dir) if working_dir else None,
@@ -69,28 +167,25 @@ class WindowsBridgeAgent:
                     error_message=err,
                 )
 
-            if command.command_type == "delegate_to_antigravity":
-                task = str(command.arguments.get("task") or "")
-                round_num = int(command.arguments.get("round") or 1)
+            if ctype == "delegate_to_antigravity":
+                task = str(args.get("task") or "")
+                round_num = int(args.get("round") or 1)
+                project_name = args.get("project_name")
+                open_in_vscode = bool(args.get("open_in_vscode", True))
                 output = await execute_antigravity_task(
                     task=task,
-                    workspace_path=command.target,
+                    workspace_path=command.target if command.target != "__project__" else None,
+                    project_name=str(project_name) if project_name else None,
                     round_num=round_num,
+                    open_in_vscode=open_in_vscode,
                     settings=self._settings,
-                )
-                return BridgeResult(command_id=command.command_id, status="success", output=output)
-
-            if command.command_type == "system_info":
-                output = await execute_powershell(
-                    "Get-ComputerInfo | Select-Object CsName,OsName,OsVersion | ConvertTo-Json",
-                    timeout_seconds=self._settings.powershell_timeout_seconds,
                 )
                 return BridgeResult(command_id=command.command_id, status="success", output=output)
 
             return BridgeResult(
                 command_id=command.command_id,
                 status="error",
-                error_message=f"Unsupported command_type '{command.command_type}'.",
+                error_message=f"Unsupported command_type '{ctype}'.",
             )
         except Exception as exc:
             logger.exception("Bridge command '%s' failed: %s", command.command_id, exc)
@@ -121,6 +216,7 @@ class WindowsBridgeAgent:
     async def connect_and_serve(self, stop_event: asyncio.Event | None = None) -> None:
         """Connect with exponential backoff and run command + heartbeat + optional wake-word."""
         bridge_id, token = self._settings.require_credentials()
+        secret = self._settings.get_bridge_secret()
         stop = stop_event or asyncio.Event()
 
         wakeword_task: asyncio.Task[None] | None = None
@@ -138,10 +234,15 @@ class WindowsBridgeAgent:
         attempt = 0
         try:
             while not stop.is_set():
-                headers = {
+                headers: dict[str, str] = {
                     "X-Bridge-Id": bridge_id,
-                    "X-Bridge-Token": token,
+                    "X-Bridge-Hostname": self._hostname,
                 }
+                if secret and token == secret:
+                    headers["X-Bridge-Secret"] = secret
+                else:
+                    headers["X-Bridge-Token"] = token
+
                 try:
                     logger.info(
                         "Connecting Windows Bridge '%s' to %s...",
