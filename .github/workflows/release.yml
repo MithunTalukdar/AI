@@ -60,17 +60,23 @@ jobs:
           npm run lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Windows NSIS Installers (x64 & ARM64) and Publish Release
+      - name: Build Windows NSIS Installers (x64 & ARM64)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npx electron-builder --win nsis --x64 --arm64 --publish always
+        run: npx electron-builder --win nsis --x64 --arm64 --publish never
 
-      - name: Update GitHub Release notes and installation guide
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify no .env secrets in unpacked resources
+        shell: pwsh
+        run: |
+          $leaks = Get-ChildItem release\win-unpacked\resources -Recurse -Force -Filter '.env*' -ErrorAction SilentlyContinue
+          if (@($leaks).Count -gt 0) {
+            Write-Error "Refusing release: found unexpected env files in packaged resources."
+            exit 1
+          }
+
+      - name: Prepare GitHub Release metadata and checksums
+        id: release_meta
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -79,6 +85,7 @@ jobs:
             $sha = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             '- `' + $_.Name + '` (`' + [math]::Round($_.Length / 1MB, 1) + ' MB`) - SHA-256: `' + $sha + '`'
           })
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
           $bodyLines = @(
             "## Jarvis AI Assistant $tag (Windows 10 / 11)",
             "",
@@ -93,22 +100,33 @@ jobs:
             '3. Launch **Jarvis AI Assistant** from the Start Menu or Desktop shortcut (auto-starts silently on Windows login; configurable inside Settings & System Tray).',
             '4. Global hotkey: `Ctrl+Shift+Space` toggles overlay visibility.'
           )
-          $body = $bodyLines -join "`n"
-          $headers = @{
-            Authorization = "Bearer $env:GH_TOKEN"
-            Accept        = "application/vnd.github+json"
-            "X-GitHub-Api-Version" = "2022-11-28"
-          }
-          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -Headers $headers
-          $payload = @{ name = $tag; body = $body; draft = $false } | ConvertTo-Json
-          Invoke-RestMethod -Method Patch -Uri "https://api.github.com/repos/${{ github.repository }}/releases/$($rel.id)" -Headers $headers -Body $payload -ContentType "application/json" | Out-Null
+          $bodyLines -join "`n" | Set-Content -Path $notesFile -Encoding UTF8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "notes_file=$notesFile" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Create and publish GitHub Release with installers and latest.yml
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: Jarvis AI Assistant ${{ steps.release_meta.outputs.tag }}
+          body_path: ${{ steps.release_meta.outputs.notes_file }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            frontend/release/Jarvis-Setup-*.exe
+            frontend/release/*.blockmap
+            frontend/release/latest.yml
 
       - name: Upload installer artifacts to workflow run
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-windows-installers
           path: |
-            frontend/release/*.exe
+            frontend/release/Jarvis-Setup-*.exe
             frontend/release/*.blockmap
             frontend/release/latest.yml
           if-no-files-found: error

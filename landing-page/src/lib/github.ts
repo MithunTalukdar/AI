@@ -72,7 +72,23 @@ interface GitHubReleasePayload {
   published_at?: string;
   html_url?: string;
   body?: string;
+  draft?: boolean;
   assets?: GitHubAsset[];
+}
+
+function getExeAssets(release: GitHubReleasePayload | null | undefined): GitHubAsset[] {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  return assets.filter(
+    (a) =>
+      typeof a.name === "string" &&
+      a.name.toLowerCase().endsWith(".exe") &&
+      typeof a.browser_download_url === "string"
+  );
+}
+
+function pickBestRelease(releases: GitHubReleasePayload[]): GitHubReleasePayload | null {
+  const published = releases.filter((r) => !r.draft);
+  return published.find((r) => getExeAssets(r).length > 0) ?? published[0] ?? null;
 }
 
 export async function getLatestRelease(options?: { fresh?: boolean }): Promise<LatestReleaseInfo> {
@@ -87,42 +103,74 @@ export async function getLatestRelease(options?: { fresh?: boolean }): Promise<L
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const res = await fetch(
+    const fetchOptions: RequestInit & { next?: { revalidate: number } } = options?.fresh
+      ? { headers, cache: "no-store" }
+      : { headers, next: { revalidate: 60 } };
+
+    let chosen: GitHubReleasePayload | null = null;
+    const latestRes = await fetch(
       `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`,
-      options?.fresh
-        ? { headers, cache: "no-store" }
-        : { headers, next: { revalidate: 60 } }
+      fetchOptions
     );
 
-    if (!res.ok) {
+    if (latestRes.ok) {
+      const latestData = (await latestRes.json()) as GitHubReleasePayload;
+      if (getExeAssets(latestData).length > 0) {
+        chosen = latestData;
+      } else {
+        chosen = latestData;
+      }
+    }
+
+    // If /releases/latest returned no .exe assets (e.g. partial upload or duplicate tag release), inspect recent releases
+    if (!chosen || getExeAssets(chosen).length === 0) {
+      const listRes = await fetch(
+        `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=10`,
+        fetchOptions
+      );
+      if (listRes.ok) {
+        const listData = (await listRes.json()) as GitHubReleasePayload[];
+        if (Array.isArray(listData)) {
+          const withExe = pickBestRelease(listData);
+          if (withExe && getExeAssets(withExe).length > 0) {
+            chosen = withExe;
+          } else if (!chosen && withExe) {
+            chosen = withExe;
+          }
+        }
+      }
+    }
+
+    if (!chosen) {
       return fallback;
     }
 
-    const data = (await res.json()) as GitHubReleasePayload;
-    const tag = (data.tag_name ?? FALLBACK_TAG).trim() || FALLBACK_TAG;
+    const tag = (chosen.tag_name ?? FALLBACK_TAG).trim() || FALLBACK_TAG;
     const cleanVersion = tag.replace(/^v/i, "");
-    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const exeAssets = getExeAssets(chosen);
 
-    const exeAssets = assets.filter(
-      (a) =>
-        typeof a.name === "string" &&
-        a.name.toLowerCase().endsWith(".exe") &&
-        typeof a.browser_download_url === "string"
-    );
+    const universalExe =
+      exeAssets.find((a) => {
+        const name = a.name!.toLowerCase();
+        return !name.includes("x64") && !name.includes("amd64") && !name.includes("arm64") && !name.includes("ia32");
+      }) ?? exeAssets[0];
 
     const x64 =
-      exeAssets.find((a) => a.name?.toLowerCase().includes("x64")) ??
-      exeAssets.find((a) => !a.name?.toLowerCase().includes("arm64"));
+      exeAssets.find((a) => {
+        const name = a.name!.toLowerCase();
+        return name.includes("x64") || name.includes("amd64") || name.includes("win64");
+      }) ?? universalExe;
 
-    const arm64 = exeAssets.find((a) => a.name?.toLowerCase().includes("arm64"));
+    const arm64 =
+      exeAssets.find((a) => a.name!.toLowerCase().includes("arm64")) ?? universalExe;
 
     return {
       version: cleanVersion,
       tagName: tag,
-      publishedAt: data.published_at ?? null,
-      releaseUrl: data.html_url || `${REPO_URL}/releases/tag/${tag}`,
+      publishedAt: chosen.published_at ?? null,
+      releaseUrl: chosen.html_url || `${REPO_URL}/releases/tag/${tag}`,
       repoUrl: REPO_URL,
-      notes: (data.body ?? "").trim() || fallback.notes,
+      notes: (chosen.body ?? "").trim() || fallback.notes,
       isLiveRelease: exeAssets.length > 0,
       x64Installer: x64
         ? {
