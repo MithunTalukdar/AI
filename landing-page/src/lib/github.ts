@@ -18,14 +18,17 @@ export interface LatestReleaseInfo {
   arm64Installer: ReleaseAssetInfo;
 }
 
-const REPO_OWNER = "MithunTalukdar";
-const REPO_NAME = "AI";
+const DEFAULT_REPO = "MithunTalukdar/AI";
+const configuredRepo = (process.env.NEXT_PUBLIC_GITHUB_REPO ?? DEFAULT_REPO).trim() || DEFAULT_REPO;
+const [REPO_OWNER, REPO_NAME] = configuredRepo.includes("/")
+  ? (configuredRepo.split("/", 2) as [string, string])
+  : ["MithunTalukdar", "AI"];
 const REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
 const FALLBACK_VERSION = "1.0.0";
 const FALLBACK_TAG = `v${FALLBACK_VERSION}`;
 
 function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "~95 MB";
+  if (!bytes || bytes <= 0) return "~189 MB";
   const mb = bytes / (1024 * 1024);
   return `${mb.toFixed(1)} MB`;
 }
@@ -72,18 +75,23 @@ interface GitHubReleasePayload {
   assets?: GitHubAsset[];
 }
 
-export async function getLatestRelease(): Promise<LatestReleaseInfo> {
+export async function getLatestRelease(options?: { fresh?: boolean }): Promise<LatestReleaseInfo> {
   const fallback = buildFallbackRelease();
   try {
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "jarvis-landing-page",
+    };
+    const token = process.env.GITHUB_TOKEN?.trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
     const res = await fetch(
       `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`,
-      {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "User-Agent": "jarvis-landing-page",
-        },
-        next: { revalidate: 300 },
-      }
+      options?.fresh
+        ? { headers, cache: "no-store" }
+        : { headers, next: { revalidate: 60 } }
     );
 
     if (!res.ok) {

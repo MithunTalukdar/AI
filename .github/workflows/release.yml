@@ -75,26 +75,33 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { "v$version" }
-          $hashes = Get-ChildItem release\Jarvis-Setup-*.exe | ForEach-Object {
+          $hashes = @(Get-ChildItem release\Jarvis-Setup-*.exe | ForEach-Object {
             $sha = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            '- `' + $_.Name + '` - SHA-256: `' + $sha + '`'
-          }
-          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          @(
+            '- `' + $_.Name + '` (`' + [math]::Round($_.Length / 1MB, 1) + ' MB`) - SHA-256: `' + $sha + '`'
+          })
+          $bodyLines = @(
             "## Jarvis AI Assistant $tag (Windows 10 / 11)",
             "",
             "Standalone self-contained desktop overlay installer (includes embedded Next.js runtime - no Node.js or npm required).",
             "",
-            "### Downloads & Checksums",
-            $hashes,
+            "### Downloads & Checksums"
+          ) + $hashes + @(
             "",
             "### Installation Instructions",
             ('1. Download `Jarvis-Setup-' + $version + '-x64.exe` (most Windows 10/11 PCs) or `Jarvis-Setup-' + $version + '-arm64.exe` (Windows ARM64).'),
             '2. Run the installer. If Windows SmartScreen appears on unsigned builds, click **More info** -> **Run anyway**.',
             '3. Launch **Jarvis AI Assistant** from the Start Menu or Desktop shortcut (auto-starts silently on Windows login; configurable inside Settings & System Tray).',
             '4. Global hotkey: `Ctrl+Shift+Space` toggles overlay visibility.'
-          ) -join "`n" | Set-Content -Path $notesFile -Encoding UTF8
-          gh release edit $tag --notes-file $notesFile --draft=false
+          )
+          $body = $bodyLines -join "`n"
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept        = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -Headers $headers
+          $payload = @{ name = $tag; body = $body; draft = $false } | ConvertTo-Json
+          Invoke-RestMethod -Method Patch -Uri "https://api.github.com/repos/${{ github.repository }}/releases/$($rel.id)" -Headers $headers -Body $payload -ContentType "application/json" | Out-Null
 
       - name: Upload installer artifacts to workflow run
         uses: actions/upload-artifact@v4
