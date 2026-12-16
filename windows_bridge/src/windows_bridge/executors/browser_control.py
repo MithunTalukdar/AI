@@ -1,4 +1,4 @@
-"""Chrome CDP browser automation, tab management, and glowing Jarvis highlight overlay."""
+"""Fast OS-native Chrome tab launcher plus CDP 9222 live tab control & highlighting."""
 
 import asyncio
 import json
@@ -12,6 +12,21 @@ import httpx
 
 from windows_bridge.config import BridgeSettings
 from windows_bridge.executors.app_control import manage_window, resolve_app_executable
+
+SITE_SHORTCUTS: dict[str, str] = {
+    "gmail": "https://mail.google.com",
+    "mail": "https://mail.google.com",
+    "youtube": "https://www.youtube.com",
+    "yt": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "github": "https://github.com",
+    "chatgpt": "https://chatgpt.com",
+    "chat gpt": "https://chatgpt.com",
+    "drive": "https://drive.google.com",
+    "google drive": "https://drive.google.com",
+    "calendar": "https://calendar.google.com",
+    "google calendar": "https://calendar.google.com",
+}
 
 _HIGHLIGHT_JS = r"""
 ([target, clearPrevious]) => {
@@ -124,6 +139,79 @@ _HIGHLIGHT_JS = r"""
 """
 
 
+def _normalize_url(raw_url: str) -> str:
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise ValueError("URL or search query cannot be empty.")
+    shortcut = SITE_SHORTCUTS.get(cleaned.lower())
+    if shortcut:
+        return shortcut
+    lower = cleaned.lower()
+    if lower.startswith(("http://", "https://", "file://")):
+        return cleaned
+    if "." in cleaned and " " not in cleaned:
+        return f"https://{cleaned}"
+    return f"https://www.google.com/search?q={quote_plus(cleaned)}"
+
+
+def resolve_target_url(
+    *,
+    url: str | None = None,
+    search_query: str | None = None,
+    engine: str = "google",
+) -> str:
+    """Resolve URLs, smart shortcuts (Gmail/YouTube/GitHub), or Google/YouTube searches."""
+    query = (search_query or "").strip()
+    raw_url = (url or "").strip()
+    normalized_engine = engine.strip().lower()
+
+    if query:
+        if normalized_engine in {"youtube", "yt"} or raw_url.lower() in {"youtube", "yt"}:
+            return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+        if raw_url and raw_url.lower() in SITE_SHORTCUTS and "search" not in raw_url.lower():
+            base = SITE_SHORTCUTS[raw_url.lower()]
+            if "youtube" in base:
+                return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+        return f"https://www.google.com/search?q={quote_plus(query)}"
+
+    if not raw_url:
+        raise ValueError("Provide a URL, shortcut name (e.g. 'gmail'), or search_query.")
+    return _normalize_url(raw_url)
+
+
+def open_browser_tab(
+    *,
+    url: str | None = None,
+    search_query: str | None = None,
+    engine: str = "google",
+) -> dict[str, Any]:
+    """Open URL/shortcut/search immediately in the already-logged-in default Windows Chrome."""
+    target_url = resolve_target_url(url=url, search_query=search_query, engine=engine)
+    chrome_bin = resolve_app_executable("chrome")
+
+    if chrome_bin:
+        proc = subprocess.Popen(
+            [chrome_bin, target_url],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            shell=False,
+        )
+        return {
+            "opened": True,
+            "url": target_url,
+            "launcher": "chrome_native",
+            "pid": proc.pid,
+        }
+
+    os.startfile(target_url)  # type: ignore[attr-defined]
+    return {
+        "opened": True,
+        "url": target_url,
+        "launcher": "os_startfile",
+        "pid": None,
+    }
+
+
 async def _cdp_ready(port: int) -> bool:
     url = f"http://127.0.0.1:{port}/json/version"
     try:
@@ -139,50 +227,18 @@ def _resolve_chrome_profile(settings: BridgeSettings) -> Path:
     if configured:
         return Path(os.path.expandvars(configured)).expanduser().resolve()
     local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return (Path(local_app) / "Jarvis" / "ChromeDebugProfile").resolve()
+    return (Path(local_app) / "JarvisChromeProfile").resolve()
 
 
-def _launch_chrome_cdp_process(chrome_bin: str, port: int, profile_dir: Path) -> None:
-    """Spawn Chrome with remote debugging enabled without blocking the event loop."""
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.Popen(
-        [
-            chrome_bin,
-            f"--remote-debugging-port={port}",
-            f"--user-data-dir={profile_dir}",
-            "--no-first-run",
-            "--no-default-browser-check",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        shell=False,
-    )
-
-
-async def ensure_chrome_cdp(settings: BridgeSettings) -> int:
-    """Return active Chrome remote debugging port, launching Chrome profile if needed."""
+async def require_active_chrome_cdp(settings: BridgeSettings) -> int:
+    """Connect ONLY to an active CDP Chrome instance (port 9222) without spawning a blank one."""
     port = settings.chrome_debug_port
     if await _cdp_ready(port):
         return port
-
-    chrome_bin = resolve_app_executable("chrome")
-    if not chrome_bin:
-        raise FileNotFoundError(
-            "Google Chrome executable was not found. "
-            "Install Chrome or run launch_jarvis_chrome.bat."
-        )
-
-    profile_dir = _resolve_chrome_profile(settings)
-    await asyncio.to_thread(_launch_chrome_cdp_process, chrome_bin, port, profile_dir)
-
-    for _ in range(25):
-        await asyncio.sleep(0.25)
-        if await _cdp_ready(port):
-            return port
-
-    raise TimeoutError(
-        f"Chrome did not expose CDP on port {port}. Close conflicting background Chrome "
-        "instances or run launch_jarvis_chrome.bat first."
+    raise RuntimeError(
+        f"Chrome Remote Debugging on port {port} is not active. "
+        "Run windows_bridge\\launch_jarvis_chrome.bat to enable live tab inspection "
+        "and highlighting."
     )
 
 
@@ -219,16 +275,6 @@ async def _find_matching_page(pages: list[Any], tab_query: str | None) -> Any | 
     return None
 
 
-def _normalize_url(raw_url: str) -> str:
-    cleaned = raw_url.strip()
-    if not cleaned:
-        raise ValueError("URL cannot be empty.")
-    lower = cleaned.lower()
-    if lower.startswith(("http://", "https://", "file://")):
-        return cleaned
-    return f"https://{cleaned}"
-
-
 def _focus_chrome_window() -> None:
     try:
         manage_window("focus", "chrome")
@@ -246,18 +292,32 @@ async def execute_browser_action(
     clear_previous: bool = True,
     settings: BridgeSettings | None = None,
 ) -> dict[str, Any]:
-    """Control live Chrome over CDP: open URLs, Google/YouTube search, tabs, and highlighting."""
+    """Fast native Chrome for URLs/search; CDP 9222 exclusively for live tab control/highlight."""
     from playwright.async_api import async_playwright
 
     active_settings = settings or BridgeSettings()
     normalized = action.strip().lower()
-    port = await ensure_chrome_cdp(active_settings)
+
+    # Path A: Fast native Chrome tab launch (< 0.5s, already-logged-in default Chrome)
+    if normalized in {"open_url", "search_google", "search_youtube"}:
+        engine = "youtube" if normalized == "search_youtube" else "google"
+        search_q = query if normalized in {"search_google", "search_youtube"} else None
+        target = url if normalized == "open_url" else None
+        result = await asyncio.to_thread(
+            open_browser_tab,
+            url=target or (query if normalized == "open_url" else None),
+            search_query=search_q,
+            engine=engine,
+        )
+        return {"action": normalized, **result}
+
+    # Path B: CDP 9222 live page inspection, tab switching/closing, and cyan highlighting
+    port = await require_active_chrome_cdp(active_settings)
     cdp_url = f"http://127.0.0.1:{port}"
 
     async with async_playwright() as pw:
         browser = await pw.chromium.connect_over_cdp(cdp_url)
         try:
-            context = browser.contexts[0] if browser.contexts else await browser.new_context()
             pages = _visible_pages(browser)
 
             if normalized == "list_tabs":
@@ -269,30 +329,6 @@ async def execute_browser_action(
                         title = ""
                     tabs.append({"index": idx, "title": title, "url": page.url})
                 return {"action": "list_tabs", "count": len(tabs), "tabs": tabs}
-
-            if normalized in {"open_url", "search_google", "search_youtube"}:
-                if normalized == "open_url":
-                    target_url = _normalize_url(url or query or "")
-                elif normalized == "search_google":
-                    q = (query or url or "").strip()
-                    if not q:
-                        raise ValueError("query is required for Google search.")
-                    target_url = f"https://www.google.com/search?q={quote_plus(q)}"
-                else:
-                    q = (query or url or "").strip()
-                    if not q:
-                        raise ValueError("query is required for YouTube search.")
-                    target_url = f"https://www.youtube.com/results?search_query={quote_plus(q)}"
-
-                page = await context.new_page()
-                await page.goto(target_url, wait_until="domcontentloaded", timeout=25000)
-                await page.bring_to_front()
-                _focus_chrome_window()
-                return {
-                    "action": normalized,
-                    "url": page.url,
-                    "title": await page.title(),
-                }
 
             if normalized == "switch_tab":
                 target_page = await _find_matching_page(pages, tab_query or query)
@@ -323,9 +359,11 @@ async def execute_browser_action(
                 target_page = await _find_matching_page(pages, tab_query)
                 if target_page is None:
                     raise LookupError("No open Chrome tab available to highlight.")
-                target_str = "" if normalized == "clear_highlights" else (
-                    selector_or_text or query or ""
-                ).strip()
+                target_str = (
+                    ""
+                    if normalized == "clear_highlights"
+                    else (selector_or_text or query or "").strip()
+                )
                 if normalized == "highlight" and not target_str:
                     raise ValueError("selector_or_text is required to highlight on the webpage.")
                 eval_res = await target_page.evaluate(

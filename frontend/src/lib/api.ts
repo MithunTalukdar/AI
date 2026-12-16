@@ -39,6 +39,7 @@ import {
   type TranscriptionResponse,
   type TTSProvider,
   type UserProfile,
+  type VoiceInputMode,
   type VoiceLanguage,
   type VoiceTurnResponse,
   VoiceTurnResponseSchema,
@@ -196,6 +197,7 @@ export const jarvisApi = {
       tts_provider?: TTSProvider;
       language?: VoiceLanguage;
       auto_speak?: boolean;
+      voice_input_mode?: VoiceInputMode;
       new_pin?: string;
     }
   ): Promise<UserProfile> {
@@ -414,6 +416,39 @@ export const jarvisApi = {
     }
     return requestJson(
       "/voice/turn",
+      VoiceTurnResponseSchema,
+      {
+        method: "POST",
+        body: form,
+      },
+      token
+    );
+  },
+
+  sendDirectAudioTurn(
+    token: string,
+    audioBlob: Blob,
+    options?: {
+      sessionId?: string | null;
+      thinkingLevel?: "minimal" | "low" | "medium" | "high";
+      includeAudio?: boolean;
+      filename?: string;
+    }
+  ): Promise<VoiceTurnResponse> {
+    const inferredExt = audioBlob.type.includes("wav")
+      ? "command.wav"
+      : audioBlob.type.includes("mp4")
+        ? "command.m4a"
+        : "command.webm";
+    const form = new FormData();
+    form.append("file", audioBlob, options?.filename ?? inferredExt);
+    if (options?.sessionId) {
+      form.append("session_id", options.sessionId);
+    }
+    form.append("thinking_level", options?.thinkingLevel ?? "low");
+    form.append("include_audio", options?.includeAudio === false ? "false" : "true");
+    return requestJson(
+      "/voice/audio-turn",
       VoiceTurnResponseSchema,
       {
         method: "POST",

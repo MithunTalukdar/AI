@@ -138,10 +138,15 @@ class GeminiService:
         system_instruction: str,
         thinking_level: str | None = None,
     ) -> types.GenerateContentResponse:
-        """Route fast inference via Groq LPU first (when configured), falling back to Gemini."""
+        """Route fast text via Groq LPU; route multimodal audio directly to Gemini 4 Hydrogen."""
         requested_thinking = thinking_level or self._settings.gemini_thinking_level
+        has_multimodal = any(
+            getattr(part, "inline_data", None) is not None
+            for content in contents
+            for part in (content.parts or [])
+        )
 
-        groq_key = self._settings.get_groq_api_key()
+        groq_key = None if has_multimodal else self._settings.get_groq_api_key()
         if groq_key:
             groq_resp = await self._try_groq_chat(
                 api_key=groq_key,
@@ -167,7 +172,8 @@ class GeminiService:
                 config=config,
             )
 
-        response, _ = await self._call_with_fallback(_invoke, timeout_seconds=7.0)
+        timeout_sec = 10.0 if has_multimodal else 7.0
+        response, _ = await self._call_with_fallback(_invoke, timeout_seconds=timeout_sec)
         return response
 
     async def _try_groq_chat(

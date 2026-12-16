@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 TTSProvider = Literal["auto", "elevenlabs", "edge_tts"]
 VoiceLanguage = Literal["auto", "en", "bn"]
+VoiceInputMode = Literal["gemini_direct", "web_speech"]
 
 
 class UserPreferences(BaseModel):
@@ -18,6 +19,7 @@ class UserPreferences(BaseModel):
     tts_provider: TTSProvider = "auto"
     language: VoiceLanguage = "auto"
     auto_speak: bool = True
+    voice_input_mode: VoiceInputMode = "gemini_direct"
 
 
 class AuthStatusResponse(BaseModel):
@@ -95,6 +97,7 @@ class UpdatePreferencesRequest(BaseModel):
     tts_provider: TTSProvider | None = None
     language: VoiceLanguage | None = None
     auto_speak: bool | None = None
+    voice_input_mode: VoiceInputMode | None = None
     new_pin: str | None = Field(default=None, min_length=4, max_length=8)
 
     @field_validator("new_pin")

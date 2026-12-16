@@ -6,10 +6,14 @@ export type TTSProvider = z.infer<typeof TTSProviderSchema>;
 export const VoiceLanguageSchema = z.enum(["auto", "en", "bn"]);
 export type VoiceLanguage = z.infer<typeof VoiceLanguageSchema>;
 
+export const VoiceInputModeSchema = z.enum(["gemini_direct", "web_speech"]);
+export type VoiceInputMode = z.infer<typeof VoiceInputModeSchema>;
+
 export const UserPreferencesSchema = z.object({
   tts_provider: TTSProviderSchema,
   language: VoiceLanguageSchema,
   auto_speak: z.boolean(),
+  voice_input_mode: VoiceInputModeSchema.default("gemini_direct"),
 });
 export type UserPreferences = z.infer<typeof UserPreferencesSchema>;
 

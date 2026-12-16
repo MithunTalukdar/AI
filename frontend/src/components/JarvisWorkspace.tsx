@@ -113,7 +113,7 @@ export function JarvisWorkspace({
   // HUD Telemetry & Module State
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [dbConnected, setDbConnected] = useState(true);
-  const [toolsCount, setToolsCount] = useState(20);
+  const [toolsCount, setToolsCount] = useState(22);
   const [bridgeOnlineCount, setBridgeOnlineCount] = useState(0);
   const [googleStatus, setGoogleStatus] = useState<GoogleStatus | null>(null);
   const [uptimeSeconds, setUptimeSeconds] = useState(0);
@@ -406,9 +406,9 @@ export function JarvisWorkspace({
           setHudActivityText("LISTENING • SPEAK NOW");
           setActiveAnalyser(vadRecorderRef.current?.getAnalyser() ?? null);
         },
-        onSpeechCaptured: (blob) => {
+        onSpeechCaptured: (blob, filename) => {
           setActiveAnalyser(null);
-          void submitVoiceAudioRef.current(blob);
+          void submitVoiceAudioRef.current(blob, filename);
         },
         onNoSpeech: () => {
           setActiveAnalyser(null);
@@ -443,8 +443,11 @@ export function JarvisWorkspace({
       return;
     }
 
-    // Default Always-Listening mode works across Edge, Chrome, and Android without tapping
-    if (!wakeWordOnlyRef.current || !isWebSpeechSupported()) {
+    const useWebSpeechDirect =
+      user.preferences.voice_input_mode === "web_speech" && isWebSpeechSupported();
+
+    // Default Always-Listening mode uses VAD WebM/Opus -> Direct Gemini Audio across Edge, Chrome, and Android
+    if (!useWebSpeechDirect && (!wakeWordOnlyRef.current || !isWebSpeechSupported())) {
       startEdgeVadStandby();
       return;
     }
@@ -453,13 +456,25 @@ export function JarvisWorkspace({
     if (!speechSessionRef.current) {
       speechSessionRef.current = new SpeechListenerSession();
     }
-    setHudActivityText("STANDBY • SAY 'JARVIS'");
+    setHudActivityText(useWebSpeechDirect ? "WEB SPEECH • LISTENING" : "STANDBY • SAY 'JARVIS'");
 
     speechSessionRef.current.start({
       lang: user.preferences.language === "bn" ? "bn-IN" : "en-US",
       onTranscript: (transcript, isFinal) => {
         if (!handsFreeRef.current || orbStateRef.current !== "standby") return;
         const now = performance.now();
+
+        if (useWebSpeechDirect && !wakeWordOnlyRef.current) {
+          const cleaned = transcript.trim();
+          if (cleaned.length >= 2 && isFinal) {
+            wakeCooldownRef.current = now;
+            stopAllMicCapture();
+            playSciFiChime("wake").catch(() => {});
+            void submitTextTurnRef.current(cleaned, "low");
+          }
+          return;
+        }
+
         if (now - wakeCooldownRef.current < 1400) return;
 
         const { matched, trailingCommand } = extractWakeWordAndCommand(transcript);
@@ -490,6 +505,7 @@ export function JarvisWorkspace({
     startEdgeVadStandby,
     stopAllMicCapture,
     user.preferences.language,
+    user.preferences.voice_input_mode,
   ]);
 
   const playAudioBlob = useCallback(
@@ -704,18 +720,19 @@ export function JarvisWorkspace({
   );
 
   const submitVoiceAudio = useCallback(
-    async (audioBlob: Blob) => {
+    async (audioBlob: Blob, filename?: string) => {
       setErrorBanner(null);
       setOrbState("thinking");
       setActiveAnalyser(null);
-      setHudActivityText("THINKING • DECODING SPEECH");
+      setHudActivityText("THINKING • PROCESSING VOICE");
 
       try {
         const wantsAudio = user.preferences.auto_speak || handsFreeRef.current;
-        const res = await jarvisApi.sendVoiceTurn(token, audioBlob, {
+        const res = await jarvisApi.sendDirectAudioTurn(token, audioBlob, {
           sessionId: activeSessionRef.current,
-          thinkingLevel: "minimal",
+          thinkingLevel: "low",
           includeAudio: wantsAudio,
+          filename,
         });
 
         if (!res.transcript.trim() || !res.turn_result) {
@@ -768,9 +785,9 @@ export function JarvisWorkspace({
 
       try {
         await vadRecorderRef.current.start({
-          onSpeechCaptured: (blob) => {
+          onSpeechCaptured: (blob, filename) => {
             setActiveAnalyser(null);
-            void submitVoiceAudio(blob);
+            void submitVoiceAudio(blob, filename);
           },
           onNoSpeech: () => {
             setActiveAnalyser(null);

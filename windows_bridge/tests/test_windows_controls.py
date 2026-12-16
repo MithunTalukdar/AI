@@ -117,7 +117,9 @@ async def test_browser_control_tabs_search_and_cyan_highlight(
     async def _async_ret(val: object) -> object:
         return val
 
-    monkeypatch.setattr(browser_control, "ensure_chrome_cdp", lambda s: _async_ret(9222))
+    monkeypatch.setattr(
+        browser_control, "require_active_chrome_cdp", lambda s: _async_ret(9222)
+    )
     monkeypatch.setattr(browser_control, "_focus_chrome_window", lambda: None)
     monkeypatch.setitem(
         sys.modules,
@@ -125,6 +127,31 @@ async def test_browser_control_tabs_search_and_cyan_highlight(
         SimpleNamespace(async_playwright=lambda: FakePWCM()),
     )
 
+    # Path A: Fast OS-native Chrome tab opens without touching Playwright/CDP
+    launched_cmds: list[list[str]] = []
+
+    def fake_popen(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+        assert kwargs.get("shell") is False
+        launched_cmds.append(cmd)
+        return SimpleNamespace(pid=4242)
+
+    monkeypatch.setattr(
+        browser_control, "resolve_app_executable", lambda name: r"C:\Chrome\chrome.exe"
+    )
+    monkeypatch.setattr(browser_control.subprocess, "Popen", fake_popen)
+
+    gmail_tab = browser_control.open_browser_tab(url="gmail")
+    assert gmail_tab["opened"] is True
+    assert gmail_tab["url"] == "https://mail.google.com"
+    assert gmail_tab["launcher"] == "chrome_native"
+    assert launched_cmds[-1][1] == "https://mail.google.com"
+
+    yt_fast = browser_control.open_browser_tab(search_query="lofi coding beats", engine="youtube")
+    assert "youtube.com/results?search_query=lofi+coding+beats" in yt_fast["url"]
+
+    assert browser_control._resolve_chrome_profile(BridgeSettings()).name == "JarvisChromeProfile"
+
+    # Path B: CDP 9222 list_tabs, highlight, and inactive guard
     tabs = await browser_control.execute_browser_action(action="list_tabs")
     assert tabs["count"] == 1
     assert tabs["tabs"][0]["title"] == "Example Docs"
@@ -139,6 +166,12 @@ async def test_browser_control_tabs_search_and_cyan_highlight(
     )
     assert hl["result"]["matched"] == 1
     assert ("evaluate", ["Pricing", True]) in calls
+
+    # When port 9222 is closed, CDP require raises actionable guidance without blank Chrome
+    monkeypatch.undo()
+    monkeypatch.setattr(browser_control, "_cdp_ready", lambda port: _async_ret(False))
+    with pytest.raises(RuntimeError, match="launch_jarvis_chrome.bat"):
+        await browser_control.execute_browser_action(action="list_tabs")
 
 
 def test_file_search_and_safety_boundaries(tmp_path: Path) -> None:

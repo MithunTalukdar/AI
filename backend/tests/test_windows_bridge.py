@@ -305,6 +305,8 @@ async def test_bridge_secret_auth_and_destructive_tool_gates(
 
     assert needs_approval("open_app", {"app_name": "spotify"}) is False
     assert needs_approval("open_app", {"app_name": "C:\\Tools\\bad.exe"}) is True
+    assert needs_approval("open_browser_tab", {"url": "https://mail.google.com"}) is False
+    assert needs_approval("read_recent_emails", {"max_results": 5}) is False
     assert needs_approval("manage_window", {"action": "focus", "app_name": "chrome"}) is False
     assert needs_approval("manage_window", {"action": "close", "app_name": "chrome"}) is True
     assert (

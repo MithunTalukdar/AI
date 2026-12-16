@@ -9,6 +9,7 @@ import type {
   GoogleStatus,
   TTSProvider,
   UserProfile,
+  VoiceInputMode,
   VoiceLanguage,
 } from "@/lib/schemas";
 
@@ -44,6 +45,9 @@ export function SettingsModal({
   const [ttsProvider, setTtsProvider] = useState<TTSProvider>(user.preferences.tts_provider);
   const [language, setLanguage] = useState<VoiceLanguage>(user.preferences.language);
   const [autoSpeak, setAutoSpeak] = useState<boolean>(user.preferences.auto_speak);
+  const [voiceInputMode, setVoiceInputMode] = useState<VoiceInputMode>(
+    user.preferences.voice_input_mode ?? "gemini_direct"
+  );
   const [newPin, setNewPin] = useState("");
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -119,6 +123,7 @@ export function SettingsModal({
         tts_provider: ttsProvider,
         language,
         auto_speak: autoSpeak,
+        voice_input_mode: voiceInputMode,
         new_pin: newPin.trim() ? newPin.trim() : undefined,
       });
       onUserUpdated(updated);
@@ -236,6 +241,25 @@ export function SettingsModal({
                 <option value="edge_tts">Standard Neural Voice (Fast Local)</option>
                 <option value="elevenlabs">Studio HD Voice (Priority)</option>
               </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs text-slate-300">
+                Voice Input Engine
+              </label>
+              <select
+                value={voiceInputMode}
+                onChange={(e) => setVoiceInputMode(e.target.value as VoiceInputMode)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 outline-none focus:border-cyan-400"
+              >
+                <option value="gemini_direct">
+                  Direct Gemini Audio (Recommended for Bangla)
+                </option>
+                <option value="web_speech">Browser Web Speech</option>
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Direct Audio skips slow STT and understands natural Bengali, English &amp; Benglish in one step.
+              </p>
             </div>
 
             <div>

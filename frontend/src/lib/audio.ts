@@ -83,92 +83,6 @@ export function selectRecorderMimeType(): string {
   return "audio/webm";
 }
 
-function downsampleTo16k(input: Float32Array, sourceRate: number): Int16Array {
-  const targetRate = 16000;
-  if (sourceRate <= targetRate) {
-    const out = new Int16Array(input.length);
-    for (let i = 0; i < input.length; i += 1) {
-      const clamped = Math.max(-1, Math.min(1, input[i] ?? 0));
-      out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
-    }
-    return out;
-  }
-
-  const ratio = sourceRate / targetRate;
-  const newLen = Math.max(1, Math.round(input.length / ratio));
-  const out = new Int16Array(newLen);
-  let offsetResult = 0;
-  let offsetBuffer = 0;
-
-  while (offsetResult < newLen) {
-    const nextOffsetBuffer = Math.min(input.length, Math.round((offsetResult + 1) * ratio));
-    let accum = 0;
-    let count = 0;
-    for (let i = offsetBuffer; i < nextOffsetBuffer; i += 1) {
-      accum += input[i] ?? 0;
-      count += 1;
-    }
-    const sample = count > 0 ? accum / count : 0;
-    const clamped = Math.max(-1, Math.min(1, sample));
-    out[offsetResult] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
-    offsetResult += 1;
-    offsetBuffer = nextOffsetBuffer;
-  }
-  return out;
-}
-
-function encodeInt16Wav(chunks: Int16Array[], sampleRate = 16000): Blob {
-  let totalSamples = 0;
-  let peak = 0;
-  for (const c of chunks) {
-    totalSamples += c.length;
-    for (let i = 0; i < c.length; i += 1) {
-      const absVal = Math.abs(c[i] ?? 0);
-      if (absVal > peak) peak = absVal;
-    }
-  }
-
-  // Boost quiet laptop microphones smoothly without clipping so STT catches every word clearly
-  const gain = peak > 300 && peak < 14000 ? Math.min(4.5, 22000 / peak) : 1;
-
-  const dataByteLen = totalSamples * 2;
-  const buffer = new ArrayBuffer(44 + dataByteLen);
-  const view = new DataView(buffer);
-
-  const writeStr = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i += 1) {
-      view.setUint8(offset + i, str.charCodeAt(i));
-    }
-  };
-
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + dataByteLen, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // Mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // Byte rate
-  view.setUint16(32, 2, true); // Block align
-  view.setUint16(34, 16, true); // Bits per sample
-  writeStr(36, "data");
-  view.setUint32(40, dataByteLen, true);
-
-  let offset = 44;
-  for (const chunk of chunks) {
-    for (let i = 0; i < chunk.length; i += 1) {
-      const raw = chunk[i] ?? 0;
-      const sample =
-        gain === 1 ? raw : Math.max(-32768, Math.min(32767, Math.round(raw * gain)));
-      view.setInt16(offset, sample, true);
-      offset += 2;
-    }
-  }
-
-  return new Blob([buffer], { type: "audio/wav" });
-}
-
 export interface VadCaptureCallbacks {
   continuousStandby?: boolean;
   onSpeechStart?: () => void;
@@ -178,21 +92,23 @@ export interface VadCaptureCallbacks {
 }
 
 /**
- * Adaptive Always-Listening VAD recorder with 700ms pre-roll PCM ring buffer.
- * Works identically on Microsoft Edge, Chrome, and Android without clipping first syllables.
+ * Lightweight AnalyserNode VAD + MediaRecorder WebM/Opus capture (~1.0s silence cutoff).
+ * Preserves first syllables cleanly via idle rolling recorder resets without ScriptProcessorNode.
  */
 export class VadVoiceRecorder {
   private stream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
-  private processorNode: ScriptProcessorNode | null = null;
-  private zeroGainNode: GainNode | null = null;
+  private monitorTimer: ReturnType<typeof setInterval> | null = null;
+  private recorder: MediaRecorder | null = null;
+  private recordedChunks: Blob[] = [];
+  private recorderMime = "audio/webm";
+  private recorderStartedAt = 0;
+  private discardOnStop = false;
+
   private active = false;
   private finalized = false;
-
-  private capturedChunks: Int16Array[] = [];
   private speechStarted = false;
-  private sampleRate = 16000;
   private callbacks: VadCaptureCallbacks | null = null;
 
   public getAnalyser(): AnalyserNode | null {
@@ -207,6 +123,41 @@ export class VadVoiceRecorder {
     return Boolean(
       this.stream && this.stream.getAudioTracks().some((t) => t.readyState === "live")
     );
+  }
+
+  private spawnRecorder(stream: MediaStream): void {
+    if (typeof MediaRecorder === "undefined") {
+      throw new Error("MediaRecorder is not supported in this browser.");
+    }
+    this.recordedChunks = [];
+    this.discardOnStop = false;
+    const mime = selectRecorderMimeType();
+    this.recorderMime = mime;
+    const options: MediaRecorderOptions = mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : {};
+    const rec = new MediaRecorder(stream, options);
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        this.recordedChunks.push(ev.data);
+      }
+    };
+    rec.start(200);
+    this.recorder = rec;
+    this.recorderStartedAt = performance.now();
+  }
+
+  private rotateIdleRecorder(stream: MediaStream): void {
+    const old = this.recorder;
+    this.recorder = null;
+    if (old && old.state !== "inactive") {
+      this.discardOnStop = true;
+      try {
+        old.onstop = null;
+        old.stop();
+      } catch {
+        // ignore
+      }
+    }
+    this.spawnRecorder(stream);
   }
 
   public async start(callbacks: VadCaptureCallbacks): Promise<void> {
@@ -241,36 +192,30 @@ export class VadVoiceRecorder {
     }
 
     this.stream = stream;
-    this.sampleRate = ctx.sampleRate || 48000;
     this.callbacks = callbacks;
     this.active = true;
     this.finalized = false;
     this.speechStarted = false;
-    this.capturedChunks = [];
 
     const source = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
-    analyser.fftSize = 128;
-    analyser.smoothingTimeConstant = 0.78;
-
-    const processor = ctx.createScriptProcessor(2048, 1, 1);
-    const zeroGain = ctx.createGain();
-    zeroGain.gain.value = 0;
-
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.72;
     source.connect(analyser);
-    source.connect(processor);
-    processor.connect(zeroGain);
-    zeroGain.connect(ctx.destination);
 
     this.sourceNode = source;
     this.analyser = analyser;
-    this.processorNode = processor;
-    this.zeroGainNode = zeroGain;
+
+    try {
+      this.spawnRecorder(stream);
+    } catch (err) {
+      this.cleanup(false);
+      throw err;
+    }
 
     const continuousStandby = Boolean(callbacks.continuousStandby);
     const startedAt = performance.now();
-    const preRollMaxChunks = Math.max(4, Math.ceil((0.65 * this.sampleRate) / 2048));
-    const preRollChunks: Int16Array[] = [];
+    const timeBuf = new Float32Array(analyser.fftSize);
     const calibrationSamples: number[] = [];
     let frameIndex = 0;
     let noiseFloor = 0.0055;
@@ -278,27 +223,26 @@ export class VadVoiceRecorder {
     let speechStartedAt = 0;
     let silenceSince: number | null = null;
 
-    const SILENCE_HOLD_MS = 680;
-    const NO_SPEECH_TIMEOUT_MS = 4500;
+    const SILENCE_HOLD_MS = 1000;
+    const NO_SPEECH_TIMEOUT_MS = 4800;
     const MAX_CAPTURE_MS = 14000;
-    const MIN_SPEECH_MS = 200;
+    const MIN_SPEECH_MS = 220;
+    const IDLE_ROTATE_MS = 3200;
 
-    processor.onaudioprocess = (event) => {
-      if (!this.active || this.finalized) return;
+    this.monitorTimer = setInterval(() => {
+      if (!this.active || this.finalized || !this.analyser || !this.stream) return;
 
-      const input = event.inputBuffer.getChannelData(0);
+      this.analyser.getFloatTimeDomainData(timeBuf);
       let sumSq = 0;
-      for (let i = 0; i < input.length; i += 1) {
-        const s = input[i] ?? 0;
+      for (let i = 0; i < timeBuf.length; i += 1) {
+        const s = timeBuf[i] ?? 0;
         sumSq += s * s;
       }
-      const rms = Math.sqrt(sumSq / Math.max(1, input.length));
+      const rms = Math.sqrt(sumSq / Math.max(1, timeBuf.length));
       const now = performance.now();
-      const pcm16 = downsampleTo16k(input, this.sampleRate);
       frameIndex += 1;
 
-      // Skip initial AGC click frames (1-3), then calibrate gently across frames 4-9
-      if (!this.speechStarted && frameIndex > 3 && calibrationSamples.length < 6) {
+      if (!this.speechStarted && frameIndex > 2 && calibrationSamples.length < 6) {
         calibrationSamples.push(rms);
         if (calibrationSamples.length === 6) {
           const sorted = [...calibrationSamples].sort((a, b) => a - b);
@@ -311,11 +255,6 @@ export class VadVoiceRecorder {
       const silenceThreshold = Math.max(0.0055, noiseFloor * 1.35);
 
       if (!this.speechStarted) {
-        preRollChunks.push(pcm16);
-        if (preRollChunks.length > preRollMaxChunks) {
-          preRollChunks.shift();
-        }
-
         if (rms >= speechThreshold) {
           consecutiveSpeechFrames += 1;
           const requiredFrames = continuousStandby ? 2 : 1;
@@ -323,7 +262,6 @@ export class VadVoiceRecorder {
             this.speechStarted = true;
             speechStartedAt = now;
             silenceSince = null;
-            this.capturedChunks = [...preRollChunks];
             if (continuousStandby) {
               callbacks.onSpeechStart?.();
             }
@@ -332,12 +270,14 @@ export class VadVoiceRecorder {
           consecutiveSpeechFrames = 0;
           if (!continuousStandby && now - startedAt >= NO_SPEECH_TIMEOUT_MS) {
             this.finishCapture(false);
+            return;
+          }
+          if (continuousStandby && now - this.recorderStartedAt >= IDLE_ROTATE_MS) {
+            this.rotateIdleRecorder(this.stream);
           }
         }
         return;
       }
-
-      this.capturedChunks.push(pcm16);
 
       if (now - speechStartedAt >= MAX_CAPTURE_MS) {
         this.finishCapture(true);
@@ -354,7 +294,7 @@ export class VadVoiceRecorder {
       } else {
         silenceSince = null;
       }
-    };
+    }, 45);
   }
 
   public async stopEarly(): Promise<Blob | null> {
@@ -364,15 +304,41 @@ export class VadVoiceRecorder {
     }
     this.finalized = true;
     this.active = false;
-    const wav =
-      this.capturedChunks.length > 0 ? encodeInt16Wav(this.capturedChunks, 16000) : null;
+    const rec = this.recorder;
+    const mime = this.recorderMime;
+    const existing = [...this.recordedChunks];
+
+    if (!rec || rec.state === "inactive") {
+      this.cleanup(false);
+      if (existing.length === 0) return null;
+      const blob = new Blob(existing, { type: mime });
+      return blob.size > 400 ? blob : null;
+    }
+
+    const stoppedBlob = await new Promise<Blob | null>((resolve) => {
+      rec.onstop = () => {
+        const finalChunks = [...this.recordedChunks];
+        if (finalChunks.length === 0) {
+          resolve(null);
+          return;
+        }
+        const blob = new Blob(finalChunks, { type: mime });
+        resolve(blob.size > 400 ? blob : null);
+      };
+      try {
+        rec.stop();
+      } catch {
+        resolve(null);
+      }
+    });
     this.cleanup(false);
-    return wav && wav.size > 256 ? wav : null;
+    return stoppedBlob;
   }
 
   public abort(releaseHardware = true): void {
     this.finalized = true;
     this.active = false;
+    this.discardOnStop = true;
     this.cleanup(releaseHardware);
   }
 
@@ -381,43 +347,76 @@ export class VadVoiceRecorder {
     this.finalized = true;
     this.active = false;
     const cb = this.callbacks;
-    const chunks = this.capturedChunks;
-    this.cleanup(false);
+    const rec = this.recorder;
+    const mime = this.recorderMime;
 
-    if (!cb) return;
-    if (!hadSpeech || chunks.length === 0) {
-      cb.onNoSpeech();
+    if (!hadSpeech) {
+      this.discardOnStop = true;
+      this.cleanup(false);
+      cb?.onNoSpeech();
       return;
     }
-    const wavBlob = encodeInt16Wav(chunks, 16000);
-    if (wavBlob.size < 1024) {
-      cb.onNoSpeech();
+
+    if (!rec || rec.state === "inactive") {
+      const chunks = [...this.recordedChunks];
+      this.cleanup(false);
+      if (!cb) return;
+      const blob = new Blob(chunks, { type: mime });
+      if (blob.size < 600) {
+        cb.onNoSpeech();
+      } else {
+        const ext = mime.includes("mp4") ? "command.m4a" : mime.includes("ogg") ? "command.ogg" : "command.webm";
+        cb.onSpeechCaptured(blob, ext);
+      }
       return;
     }
-    cb.onSpeechCaptured(wavBlob, "command.wav");
+
+    this.recorder = null;
+    rec.onstop = () => {
+      const chunks = [...this.recordedChunks];
+      const wasDiscarded = this.discardOnStop;
+      this.cleanup(false);
+      if (!cb) return;
+      if (wasDiscarded || chunks.length === 0) {
+        cb.onNoSpeech();
+        return;
+      }
+      const blob = new Blob(chunks, { type: mime });
+      if (blob.size < 600) {
+        cb.onNoSpeech();
+        return;
+      }
+      const ext = mime.includes("mp4") ? "command.m4a" : mime.includes("ogg") ? "command.ogg" : "command.webm";
+      cb.onSpeechCaptured(blob, ext);
+    };
+    try {
+      rec.stop();
+    } catch {
+      this.cleanup(false);
+      cb?.onNoSpeech();
+    }
   }
 
   private cleanup(releaseHardware: boolean): void {
     this.callbacks = null;
-    this.capturedChunks = [];
     this.speechStarted = false;
-    if (this.processorNode) {
-      try {
-        this.processorNode.onaudioprocess = null;
-        this.processorNode.disconnect();
-      } catch {
-        // ignore
-      }
-      this.processorNode = null;
+    if (this.monitorTimer) {
+      clearInterval(this.monitorTimer);
+      this.monitorTimer = null;
     }
-    if (this.zeroGainNode) {
-      try {
-        this.zeroGainNode.disconnect();
-      } catch {
-        // ignore
+    if (this.recorder) {
+      const rec = this.recorder;
+      this.recorder = null;
+      if (rec.state !== "inactive") {
+        try {
+          rec.onstop = null;
+          rec.stop();
+        } catch {
+          // ignore
+        }
       }
-      this.zeroGainNode = null;
     }
+    this.recordedChunks = [];
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
@@ -468,7 +467,7 @@ export class AudioPlaybackController {
 
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.76;
+        analyser.smoothingTimeConstant = 0.78;
 
         source.connect(analyser);
         analyser.connect(ctx.destination);
@@ -478,68 +477,54 @@ export class AudioPlaybackController {
 
         source.onended = () => {
           const cb = this.onEndedCb;
-          this.cleanupWebAudio();
+          this.stop();
           cb?.();
         };
-
         source.start(0);
         return;
       } catch {
-        this.cleanupWebAudio();
-        // Fall through to HTMLAudioElement fallback
+        // Fall through to HTMLAudioElement playback
       }
     }
 
     const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
     this.objectUrl = url;
+    const audio = new Audio(url);
     this.fallbackAudio = audio;
-
     audio.onended = () => {
       const cb = this.onEndedCb;
-      this.cleanupFallback();
+      this.stop();
       cb?.();
     };
     audio.onerror = () => {
       const cb = this.onEndedCb;
-      this.cleanupFallback();
+      this.stop();
       cb?.();
     };
-
     await audio.play();
   }
 
   public stop(): void {
     this.onEndedCb = null;
-    this.cleanupWebAudio();
-    this.cleanupFallback();
-  }
-
-  private cleanupWebAudio(): void {
     if (this.sourceNode) {
       try {
         this.sourceNode.onended = null;
         this.sourceNode.stop();
         this.sourceNode.disconnect();
       } catch {
-        // Ignore if already stopped
+        // ignore
       }
       this.sourceNode = null;
     }
-    if (this.analyser) {
+    this.analyser = null;
+    if (this.fallbackAudio) {
       try {
-        this.analyser.disconnect();
+        this.fallbackAudio.pause();
+        this.fallbackAudio.onended = null;
+        this.fallbackAudio.onerror = null;
       } catch {
         // ignore
       }
-      this.analyser = null;
-    }
-  }
-
-  private cleanupFallback(): void {
-    if (this.fallbackAudio) {
-      this.fallbackAudio.pause();
-      this.fallbackAudio.currentTime = 0;
       this.fallbackAudio = null;
     }
     if (this.objectUrl) {

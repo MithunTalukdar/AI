@@ -67,9 +67,23 @@ def register_google_tools(registry: ToolRegistry) -> None:
     """Register read-only Gmail and Calendar tools in the modular registry."""
     registry.register(
         RegisteredTool(
+            name="read_recent_emails",
+            description=(
+                "Read recent or unread Gmail emails from the user's connected inbox via Gmail API. "
+                "Use ONLY when asked to read/check emails ('read my emails', 'check inbox', "
+                "'কী মেইল এসেছে বলো'). Use open_browser_tab instead when asked to open Gmail."
+            ),
+            parameters_model=GmailListInput,
+            executor=_exec_gmail_list_unread,
+            category="integration",
+            requires_approval=False,
+        )
+    )
+    registry.register(
+        RegisteredTool(
             name="gmail_list_unread",
             description=(
-                "List recent or unread Gmail messages from the user's connected Google account."
+                "Alias to list unread or recent Gmail messages via Gmail API."
             ),
             parameters_model=GmailListInput,
             executor=_exec_gmail_list_unread,

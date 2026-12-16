@@ -287,3 +287,48 @@ async def test_groq_chat_tool_loop_and_stt_silence_filter(
     assert r2.text == "It is 9:45 PM."
     assert posted[0][0] == "qwen/qwen3.8-27b"
     assert posted[1][0] == "openai/gpt-oss-120b"
+
+    # Multimodal audio inline_data bypasses Groq chat and calls Gemini directly
+    calls_before = len(posted)
+    gemini_audio_called: list[str] = []
+
+    async def fake_generate_content(**kwargs: object) -> types.GenerateContentResponse:
+        gemini_audio_called.append(str(kwargs.get("model")))
+        return types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text="Direct audio handled.")],
+                    )
+                )
+            ]
+        )
+
+    monkeypatch.setattr(
+        service,
+        "_get_client",
+        lambda: SimpleNamespace(
+            aio=SimpleNamespace(
+                models=SimpleNamespace(generate_content=fake_generate_content)
+            )
+        ),
+    )
+    audio_contents = [
+        types.Content(
+            role="user",
+            parts=[
+                types.Part.from_bytes(data=b"WEBM_OPUS", mime_type="audio/webm"),
+                types.Part.from_text(text="Listen and act."),
+            ],
+        )
+    ]
+    direct_res = await service.generate_with_tools(
+        contents=audio_contents,
+        tools=reg.gemini_tools(),
+        system_instruction="Be concise.",
+        thinking_level="low",
+    )
+    assert direct_res.text == "Direct audio handled."
+    assert len(posted) == calls_before
+    assert gemini_audio_called == ["gemini-4-hydrogen"]

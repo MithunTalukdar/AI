@@ -71,7 +71,16 @@ async def test_setup_lockout_and_password_pin_login(client: AsyncClient) -> None
         "tts_provider": "edge_tts",
         "language": "bn",
         "auto_speak": False,
+        "voice_input_mode": "gemini_direct",
     }
+
+    pref_mode = await client.patch(
+        "/api/v1/auth/preferences",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"voice_input_mode": "web_speech"},
+    )
+    assert pref_mode.status_code == 200
+    assert pref_mode.json()["preferences"]["voice_input_mode"] == "web_speech"
 
 
 @pytest.mark.asyncio

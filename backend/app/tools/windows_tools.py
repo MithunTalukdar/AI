@@ -155,6 +155,28 @@ class ManageWindowInput(BaseModel):
     )
 
 
+class OpenBrowserTabInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str | None = Field(
+        default=None,
+        max_length=2000,
+        description=(
+            "Target website URL or shortcut ('gmail', 'youtube', 'google', 'github', 'chatgpt', "
+            "'drive', 'calendar')."
+        ),
+    )
+    search_query: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Search terms to search directly on Google or YouTube in a new Chrome tab.",
+    )
+    engine: Literal["google", "youtube"] = Field(
+        default="google",
+        description="Search engine for search_query ('google' or 'youtube').",
+    )
+
+
 class BrowserControlInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -364,6 +386,21 @@ async def _exec_manage_window(args: BaseModel, ctx: ToolContext) -> dict[str, An
     )
 
 
+async def _exec_open_browser_tab(args: BaseModel, ctx: ToolContext) -> dict[str, Any]:
+    parsed = OpenBrowserTabInput.model_validate(args.model_dump())
+    target_label = parsed.url or parsed.search_query or "https://www.google.com"
+    return await _dispatch(
+        ctx,
+        command_type="open_browser_tab",
+        target=target_label,
+        arguments={
+            "url": parsed.url,
+            "search_query": parsed.search_query,
+            "engine": parsed.engine,
+        },
+    )
+
+
 async def _exec_browser_control(args: BaseModel, ctx: ToolContext) -> dict[str, Any]:
     parsed = BrowserControlInput.model_validate(args.model_dump())
     return await _dispatch(
@@ -534,10 +571,25 @@ def register_windows_tools(
     )
     registry.register(
         RegisteredTool(
+            name="open_browser_tab",
+            description=(
+                "Open a website URL, smart shortcut ('gmail', 'youtube', 'google', 'github', "
+                "'chatgpt', 'drive', 'calendar'), or Google/YouTube search directly in the user's "
+                "default logged-in Windows Chrome (< 0.5s). Use whenever asked to open/show Gmail, "
+                "YouTube, GitHub, websites, or search the web."
+            ),
+            parameters_model=OpenBrowserTabInput,
+            executor=_exec_open_browser_tab,
+            requires_approval=False,
+            category="windows_bridge",
+        )
+    )
+    registry.register(
+        RegisteredTool(
             name="browser_control",
             description=(
-                "Control Chrome over CDP: open URLs, search Google or YouTube, list/switch/close "
-                "tabs, and visually highlight specific text or CSS elements in cyan."
+                "Inspect or highlight inside CDP-enabled Chrome (port 9222): list_tabs, "
+                "switch_tab, close_tab, highlight text/element in cyan, and clear_highlights."
             ),
             parameters_model=BrowserControlInput,
             executor=_exec_browser_control,

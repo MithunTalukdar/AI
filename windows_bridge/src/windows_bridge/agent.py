@@ -13,7 +13,10 @@ from websockets.exceptions import ConnectionClosed
 
 from windows_bridge.config import BridgeSettings
 from windows_bridge.executors.app_control import manage_window, open_app
-from windows_bridge.executors.browser_control import execute_browser_action
+from windows_bridge.executors.browser_control import (
+    execute_browser_action,
+    open_browser_tab,
+)
 from windows_bridge.executors.coding_agent import execute_antigravity_task
 from windows_bridge.executors.file_control import (
     create_or_organize_file,
@@ -51,6 +54,7 @@ class WindowsBridgeAgent:
         caps = [
             "open_app",
             "manage_window",
+            "open_browser_tab",
             "browser_action",
             "search_files",
             "open_file",
@@ -85,6 +89,19 @@ class WindowsBridgeAgent:
                 action = str(args.get("action") or command.target)
                 app_name = str(args.get("app_name") or command.target)
                 output = await asyncio.to_thread(manage_window, action, app_name)
+                return BridgeResult(command_id=command.command_id, status="success", output=output)
+
+            if ctype == "open_browser_tab":
+                target_url = (
+                    args.get("url")
+                    or (command.target if command.target != "__search__" else None)
+                )
+                output = await asyncio.to_thread(
+                    open_browser_tab,
+                    url=target_url,
+                    search_query=args.get("search_query"),
+                    engine=str(args.get("engine") or "google"),
+                )
                 return BridgeResult(command_id=command.command_id, status="success", output=output)
 
             if ctype == "browser_action":

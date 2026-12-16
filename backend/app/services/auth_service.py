@@ -111,6 +111,8 @@ class AuthService:
             prefs.language = payload.language
         if payload.auto_speak is not None:
             prefs.auto_speak = payload.auto_speak
+        if payload.voice_input_mode is not None:
+            prefs.voice_input_mode = payload.voice_input_mode
 
         updates: dict[str, Any] = {
             "preferences": prefs.model_dump(),

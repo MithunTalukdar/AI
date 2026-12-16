@@ -12,9 +12,9 @@ if "%CHROME_EXE%"=="" (
     exit /b 1
 )
 
-set "PROFILE_DIR=%LocalAppData%\Jarvis\ChromeDebugProfile"
+set "PROFILE_DIR=%LOCALAPPDATA%\JarvisChromeProfile"
 if not exist "%PROFILE_DIR%" mkdir "%PROFILE_DIR%"
 
 echo Launching Chrome with Remote Debugging on port 9222...
-echo Profile: %PROFILE_DIR%
+echo Persistent Profile: %PROFILE_DIR%
 start "" "%CHROME_EXE%" --remote-debugging-port=9222 --user-data-dir="%PROFILE_DIR%" --no-first-run --no-default-browser-check

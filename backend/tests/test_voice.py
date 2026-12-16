@@ -141,3 +141,45 @@ async def test_single_hop_voice_turn_low_latency_and_empty_silence(
     silent_body = silent_resp.json()
     assert silent_body["transcript"] == ""
     assert silent_body["turn_result"] is None
+
+
+@pytest.mark.asyncio
+async def test_direct_multimodal_audio_turn_bypasses_stt_and_runs_tools(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    fake_gemini: FakeGeminiService,
+) -> None:
+    # 1. [NO_SPEECH] response skips saving DB turns
+    fake_gemini.queue_text_response("[NO_SPEECH]")
+    quiet = await client.post(
+        "/api/v1/voice/audio-turn",
+        headers=auth_headers,
+        files={"file": ("noise.webm", b"WEBM_NOISE_BYTES", "audio/webm")},
+        data={"include_audio": "false"},
+    )
+    assert quiet.status_code == 200
+    assert quiet.json()["transcript"] == ""
+    assert quiet.json()["turn_result"] is None
+
+    # 2. Direct Bangla/English voice command triggers tool immediately in one multimodal turn
+    fake_gemini.queue_function_call_response(
+        [("open_browser_tab", {"url": "https://mail.google.com"})],
+        thought_signature=b"sig_direct_audio",
+    )
+    fake_gemini.queue_text_response("আপনার জিমেইল ট্যাব খুলে দিয়েছি।")
+
+    resp = await client.post(
+        "/api/v1/voice/audio-turn",
+        headers=auth_headers,
+        files={"file": ("bangla_cmd.webm", b"WEBM_OPUS_VOICE_BYTES", "audio/webm")},
+        data={"thinking_level": "low", "include_audio": "false"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["detected_language"] == "bn"
+    assert body["turn_result"]["status"] == "completed"
+    assert "জিমেইল" in body["turn_result"]["assistant_message"]["content"]
+    assert fake_gemini.recorded_thinking_levels[-1] == "low"
+    # Verify raw WebM audio bytes were passed directly inside Gemini Content parts
+    initial_user_parts = fake_gemini.recorded_contents[-2][-1].parts
+    assert any(getattr(p, "inline_data", None) is not None for p in initial_user_parts)
