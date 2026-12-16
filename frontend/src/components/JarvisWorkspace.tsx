@@ -13,6 +13,7 @@ import {
   MessageSquarePlus,
   Mic,
   MicOff,
+  Minimize2,
   Settings2,
   Trash2,
   User,
@@ -25,6 +26,11 @@ import {
   unlockAudioContext,
   VadVoiceRecorder,
 } from "@/lib/audio";
+import {
+  getDesktopBridge,
+  type DesktopConfig,
+  type DesktopUpdateState,
+} from "@/lib/desktop";
 import {
   ApprovalRequestSchema,
   type AgentActivity,
@@ -131,6 +137,14 @@ export function JarvisWorkspace({
   const [inputText, setInputText] = useState("");
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [desktopConfig, setDesktopConfig] = useState<DesktopConfig | null>(() =>
+    getDesktopBridge()?.getConfigSync() ?? null
+  );
+  const [bubbleMode, setBubbleMode] = useState<boolean>(
+    () => getDesktopBridge()?.getConfigSync()?.bubbleMode ?? false
+  );
+  const [updateState, setUpdateState] = useState<DesktopUpdateState>({ status: "idle" });
+  const bubbleDragRef = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [insecureHttpOrigin, setInsecureHttpOrigin] = useState<string | null>(null);
   const [insecurePort, setInsecurePort] = useState("3001");
@@ -241,10 +255,53 @@ export function JarvisWorkspace({
     };
     window.addEventListener("message", onOAuthMessage);
 
+    const desktop = getDesktopBridge();
+    let unsubOverlay: (() => void) | undefined;
+    let unsubUpdate: (() => void) | undefined;
+    let unsubShortcut: (() => void) | undefined;
+    let onPointerMove: ((e: PointerEvent) => void) | undefined;
+
+    if (desktop) {
+      unsubOverlay = desktop.onOverlayModeChanged((collapsed) => {
+        setBubbleMode(collapsed);
+        setDesktopConfig(desktop.getConfigSync());
+      });
+      unsubUpdate = desktop.onUpdateState(setUpdateState);
+      unsubShortcut = desktop.onTriggerVoiceShortcut(() => {
+        void handleOrbClickRef.current();
+      });
+
+      let lastIgnore: boolean | null = null;
+      onPointerMove = (e: PointerEvent) => {
+        if (e.buttons !== 0) {
+          if (lastIgnore !== false) {
+            lastIgnore = false;
+            desktop.setIgnoreMouseEvents(false);
+          }
+          return;
+        }
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const interactive = Boolean(el?.closest("[data-jarvis-interactive]"));
+        const shouldIgnore = !interactive;
+        if (lastIgnore !== shouldIgnore) {
+          lastIgnore = shouldIgnore;
+          desktop.setIgnoreMouseEvents(shouldIgnore);
+        }
+      };
+      window.addEventListener("pointermove", onPointerMove);
+    }
+
     return () => {
       window.removeEventListener("pointerdown", resumeAudioOnInteraction);
       window.removeEventListener("keydown", resumeAudioOnInteraction);
       window.removeEventListener("message", onOAuthMessage);
+      unsubOverlay?.();
+      unsubUpdate?.();
+      unsubShortcut?.();
+      if (onPointerMove) {
+        window.removeEventListener("pointermove", onPointerMove);
+        desktop?.setIgnoreMouseEvents(false);
+      }
     };
   }, [token]);
 
@@ -1073,7 +1130,7 @@ export function JarvisWorkspace({
     }
   }
 
-  async function handleOrbClick() {
+  const handleOrbClick = useCallback(async () => {
     if (orbState === "speaking") {
       playerRef.current?.stop();
       setActiveAnalyser(null);
@@ -1098,7 +1155,7 @@ export function JarvisWorkspace({
     }
 
     await beginListeningSequence("wake");
-  }
+  }, [beginListeningSequence, orbState, startStandbyWakeListener, submitVoiceAudio]);
 
   async function handleTextSubmit(e: FormEvent) {
     e.preventDefault();
@@ -1157,13 +1214,71 @@ export function JarvisWorkspace({
   const activeApproval = pendingApprovals[0] ?? null;
   const activeVoiceEngine =
     user.preferences.auto_speak || handsFreeActive ? "Active" : "Standby";
+  const desktopBridge = getDesktopBridge();
+  const handleOrbClickRef = useRef(handleOrbClick);
+  useEffect(() => {
+    handleOrbClickRef.current = handleOrbClick;
+  }, [handleOrbClick]);
+
+  if (desktopBridge && bubbleMode) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-transparent select-none">
+        <div
+          data-jarvis-interactive="true"
+          title="Drag to reposition • Click to expand Jarvis"
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            bubbleDragRef.current = { x: e.screenX, y: e.screenY, dragged: false };
+            desktopBridge.startWindowDrag();
+          }}
+          onPointerMove={(e) => {
+            const d = bubbleDragRef.current;
+            if (!d) return;
+            if (Math.hypot(e.screenX - d.x, e.screenY - d.y) > 5) {
+              d.dragged = true;
+            }
+          }}
+          onPointerUp={() => {
+            desktopBridge.stopWindowDrag();
+            const d = bubbleDragRef.current;
+            bubbleDragRef.current = null;
+            if (d && !d.dragged) {
+              void desktopBridge.toggleBubbleMode(false);
+            }
+          }}
+          onPointerCancel={() => {
+            desktopBridge.stopWindowDrag();
+            bubbleDragRef.current = null;
+          }}
+          className="cursor-pointer rounded-full p-1"
+        >
+          <JarvisOrb
+            compact
+            state={orbState}
+            handsFreeActive={handsFreeActive}
+            analyser={activeAnalyser}
+            statusLabel={hudActivityText}
+            onClick={() => {}}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="jarvis-hud-bg relative flex h-dvh flex-col overflow-hidden">
+    <div
+      className={`${
+        desktopBridge ? "jarvis-overlay-shell m-1.5 rounded-2xl" : "jarvis-hud-bg h-dvh"
+      } relative flex h-[calc(100dvh-0px)] flex-col overflow-hidden`}
+      style={desktopBridge ? { height: "calc(100dvh - 12px)" } : undefined}
+    >
       {/* Top Floating Glass HUD Bar */}
-      <header className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2.5 px-3 pt-3 sm:px-5 sm:pt-4">
+      <header
+        data-jarvis-interactive="true"
+        className={`${desktopBridge ? "electron-drag" : ""} z-20 flex shrink-0 flex-wrap items-center justify-between gap-2.5 px-3 pt-3 sm:px-5 sm:pt-4`}
+      >
         {/* Top-Left Brand + Admin Identity Pill */}
-        <div className="hud-glass-panel flex items-center gap-3 rounded-2xl px-3.5 py-2">
+        <div className="hud-glass-panel electron-no-drag flex items-center gap-3 rounded-2xl px-3.5 py-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/60 bg-cyan-500/15 shadow-[0_0_16px_rgba(34,211,238,0.35)]">
               <span className="h-3 w-3 rounded-full bg-cyan-300 shadow-[0_0_10px_#67e8f9]" />
@@ -1216,7 +1331,10 @@ export function JarvisWorkspace({
         </div>
 
         {/* Top-Right Glass Pill Action Bar */}
-        <nav className="hud-glass-panel flex items-center gap-1 rounded-2xl p-1">
+        <nav
+          data-jarvis-interactive="true"
+          className="hud-glass-panel electron-no-drag flex items-center gap-1 rounded-2xl p-1"
+        >
           <button
             type="button"
             onClick={() => setShowSessionsDrawer(true)}
@@ -1270,8 +1388,80 @@ export function JarvisWorkspace({
             <Lock className="h-3.5 w-3.5 text-cyan-400" />
             <span className="hidden sm:inline">Lock System</span>
           </button>
+
+          {desktopBridge && (
+            <>
+              <div className="mx-0.5 h-4 w-px bg-cyan-500/20" />
+              <button
+                type="button"
+                onClick={() => void desktopBridge.toggleBubbleMode(true)}
+                title="Minimize to Floating Bubble"
+                className="inline-flex items-center rounded-xl p-1.5 text-slate-300 transition hover:bg-cyan-500/15 hover:text-cyan-200"
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void desktopBridge.hideToTray()}
+                title="Hide to System Tray"
+                className="inline-flex items-center rounded-xl p-1.5 text-slate-300 transition hover:bg-rose-500/20 hover:text-rose-300"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </nav>
       </header>
+
+      {/* Desktop First-Run Startup Disclosure & Auto-Update Notice */}
+      {desktopBridge && desktopConfig && !desktopConfig.onboardingDismissed && (
+        <div
+          data-jarvis-interactive="true"
+          className="z-20 mx-auto mt-2 flex w-[calc(100%-1.5rem)] max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/35 bg-slate-950/85 px-3.5 py-2 text-[11px] text-slate-200 backdrop-blur"
+        >
+          <span>
+            <strong className="text-cyan-300">Desktop Mode Active:</strong> Jarvis starts at
+            Windows login (toggleable in Settings or System Tray), stays in Tray when closed, and
+            toggles with <code className="text-cyan-200">{desktopConfig.globalShortcut}</code>.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="rounded-lg border border-cyan-500/30 px-2 py-1 text-cyan-200 hover:bg-cyan-500/15"
+            >
+              Configure
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void desktopBridge
+                  .updateConfig({ onboardingDismissed: true })
+                  .then(setDesktopConfig);
+              }}
+              className="rounded-lg bg-cyan-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-cyan-400"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {desktopBridge && updateState.status === "downloaded" && (
+        <div
+          data-jarvis-interactive="true"
+          className="z-20 mx-auto mt-2 flex w-[calc(100%-1.5rem)] max-w-md items-center justify-between gap-3 rounded-xl border border-emerald-400/45 bg-emerald-950/80 px-3.5 py-2 text-xs text-emerald-100 backdrop-blur"
+        >
+          <span>Jarvis v{updateState.version} update is ready to install.</span>
+          <button
+            type="button"
+            onClick={() => void desktopBridge.installUpdate()}
+            className="rounded-lg bg-emerald-400 px-2.5 py-1 font-semibold text-slate-950 hover:bg-emerald-300"
+          >
+            Restart &amp; Update
+          </button>
+        </div>
+      )}
 
       {/* Insecure HTTP Warning Banner (192.168.x.x etc.) */}
       {insecureHttpOrigin && !dismissInsecureBanner && (
@@ -1304,7 +1494,10 @@ export function JarvisWorkspace({
       <main className="relative flex min-h-0 flex-1 flex-col justify-between px-3 pb-3 pt-2 sm:px-5 sm:pb-4">
         <div className="flex min-h-0 flex-1 items-center justify-center gap-4 lg:justify-between">
           {/* Left Floating Glass Telemetry & Cognition Card */}
-          <div className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]">
+          <div
+            data-jarvis-interactive="true"
+            className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]"
+          >
             <SystemTelemetryCard
               orbState={orbState}
               analyser={activeAnalyser}
@@ -1329,14 +1522,16 @@ export function JarvisWorkspace({
             />
 
             {activeApproval && (
-              <ApprovalOverlayCard
-                approval={activeApproval}
-                resolving={resolvingId === activeApproval.approval_id}
-                voiceListening={approvalVoiceListening}
-                onDecision={(id, dec, reason) => {
-                  void handleApprovalDecision(id, dec, reason);
-                }}
-              />
+              <div data-jarvis-interactive="true">
+                <ApprovalOverlayCard
+                  approval={activeApproval}
+                  resolving={resolvingId === activeApproval.approval_id}
+                  voiceListening={approvalVoiceListening}
+                  onDecision={(id, dec, reason) => {
+                    void handleApprovalDecision(id, dec, reason);
+                  }}
+                />
+              </div>
             )}
 
             {errorBanner && (
@@ -1354,7 +1549,10 @@ export function JarvisWorkspace({
           </div>
 
           {/* Right Floating Glass Connected Modules & Hub Card */}
-          <div className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]">
+          <div
+            data-jarvis-interactive="true"
+            className="hidden h-full w-[310px] shrink-0 items-center py-1 lg:flex xl:w-[390px] 2xl:w-[440px]"
+          >
             <ConnectedModulesCard
               bridgeOnlineCount={bridgeOnlineCount}
               googleConnected={Boolean(googleStatus?.connected)}
@@ -1392,7 +1590,10 @@ export function JarvisWorkspace({
 
         {/* Bottom-Center Floating Glass 3-Slot Control Dock */}
         <div className="z-40 flex shrink-0 justify-center pt-2">
-          <div className="hud-glass-panel flex max-w-full items-center gap-1 rounded-2xl p-1 sm:gap-2 sm:p-1.5">
+          <div
+            data-jarvis-interactive="true"
+            className="hud-glass-panel flex max-w-full items-center gap-1 rounded-2xl p-1 sm:gap-2 sm:p-1.5"
+          >
             {/* Slot 1: Compact Type button on mobile / Inline command input on desktop */}
             <button
               type="button"
@@ -1476,28 +1677,33 @@ export function JarvisWorkspace({
       </main>
 
       {/* On-Demand Floating Neural Transcript Popup */}
-      <NeuralTranscriptPopup
-        isOpen={showTranscriptPopup}
-        messages={messages}
-        username={user.username}
-        wsConnected={wsConnected}
-        isThinking={orbState === "thinking"}
-        speakingMessageId={speakingMessageId}
-        focusInputKey={focusTranscriptInputKey}
-        inputText={inputText}
-        onInputChange={setInputText}
-        onSubmit={(e) => {
-          void handleTextSubmit(e);
-        }}
-        onReplayAudio={(text, msgId) => {
-          void unlockAudioContext().then(() => speakResponse(text, msgId));
-        }}
-        onClose={() => setShowTranscriptPopup(false)}
-      />
+      <div data-jarvis-interactive="true">
+        <NeuralTranscriptPopup
+          isOpen={showTranscriptPopup}
+          messages={messages}
+          username={user.username}
+          wsConnected={wsConnected}
+          isThinking={orbState === "thinking"}
+          speakingMessageId={speakingMessageId}
+          focusInputKey={focusTranscriptInputKey}
+          inputText={inputText}
+          onInputChange={setInputText}
+          onSubmit={(e) => {
+            void handleTextSubmit(e);
+          }}
+          onReplayAudio={(text, msgId) => {
+            void unlockAudioContext().then(() => speakResponse(text, msgId));
+          }}
+          onClose={() => setShowTranscriptPopup(false)}
+        />
+      </div>
 
       {/* Left Slide-Out Sessions Drawer */}
       {showSessionsDrawer && (
-        <div className="fixed inset-0 z-50 flex bg-slate-950/70 backdrop-blur-sm">
+        <div
+          data-jarvis-interactive="true"
+          className="fixed inset-0 z-50 flex bg-slate-950/70 backdrop-blur-sm"
+        >
           <aside className="hud-glass-popup flex h-full w-full max-w-sm flex-col border-r border-cyan-500/25">
             <div className="flex items-center justify-between border-b border-cyan-500/20 px-4 py-3.5">
               <span className="font-mono text-xs font-semibold uppercase tracking-wider text-cyan-300">
@@ -1575,7 +1781,10 @@ export function JarvisWorkspace({
 
       {/* Right Slide-Out Agent Activity & Approvals Drawer */}
       {showActivityDrawer && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/70 backdrop-blur-sm">
+        <div
+          data-jarvis-interactive="true"
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/70 backdrop-blur-sm"
+        >
           <div className="flex-1" onClick={() => setShowActivityDrawer(false)} />
           <div className="relative flex h-full w-full max-w-md flex-col bg-slate-950/95 p-3 shadow-2xl">
             <button
@@ -1596,12 +1805,14 @@ export function JarvisWorkspace({
       )}
 
       {showMemories && (
-        <MemoryDrawer
-          token={token}
-          memories={memories}
-          onClose={() => setShowMemories(false)}
-          onRefresh={loadMemories}
-        />
+        <div data-jarvis-interactive="true">
+          <MemoryDrawer
+            token={token}
+            memories={memories}
+            onClose={() => setShowMemories(false)}
+            onRefresh={loadMemories}
+          />
+        </div>
       )}
 
       {showSettings && (

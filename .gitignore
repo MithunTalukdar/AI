@@ -16,10 +16,13 @@ build/
 .env.*.local
 !.env.example
 
-# Node / Next.js
+# Node / Next.js / Electron
 node_modules/
 .next/
 out/
+dist-electron/
+desktop-stage/
+release/
 *.tsbuildinfo
 frontend/public/sw.js.map
 npm-debug.log*

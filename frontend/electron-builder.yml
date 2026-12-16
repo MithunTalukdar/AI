@@ -1,0 +1,51 @@
+appId: com.mithuntalukdar.jarvis
+productName: Jarvis AI Assistant
+copyright: Copyright © 2026 Mithun Talukdar
+directories:
+  output: release
+  buildResources: desktop-assets
+
+asar: true
+
+files:
+  - dist-electron/**/*
+  - desktop-assets/**/*
+  - package.json
+  - "!.env*"
+  - "!.next/**/*"
+  - "!desktop-stage/**/*"
+  - "!src/**/*"
+
+extraResources:
+  - from: desktop-assets
+    to: desktop-assets
+  - from: desktop-stage
+    to: .
+    filter:
+      - "**/*"
+      - "!**/.env*"
+
+win:
+  icon: desktop-assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Jarvis AI Assistant
+  artifactName: Jarvis-Setup-${version}-${arch}.${ext}
+  uninstallDisplayName: Jarvis AI Assistant
+
+publish:
+  provider: github
+  owner: MithunTalukdar
+  repo: AI
+  releaseType: release

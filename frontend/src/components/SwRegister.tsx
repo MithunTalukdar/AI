@@ -1,9 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
+import { isElectronDesktop } from "@/lib/desktop";
 
 export function SwRegister() {
   useEffect(() => {
+    if (isElectronDesktop()) {
+      return;
+    }
     if (
       typeof window !== "undefined" &&
       "serviceWorker" in navigator &&

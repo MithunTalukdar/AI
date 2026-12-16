@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { KeyRound, Lock, ShieldCheck, UserCheck } from "lucide-react";
 import { ApiClientError, jarvisApi } from "@/lib/api";
+import { isElectronDesktop } from "@/lib/desktop";
 import { LoginFormSchema, SetupFormSchema, type TokenResponse } from "@/lib/schemas";
 
 interface AuthVaultProps {
@@ -69,8 +70,13 @@ export function AuthVault({ initialized, onAuthenticated }: AuthVaultProps) {
   }
 
   return (
-    <main className="jarvis-grid-bg flex min-h-screen items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md rounded-2xl border border-cyan-500/30 bg-slate-950/85 p-6 shadow-2xl shadow-cyan-950/60 backdrop-blur-xl sm:p-8">
+    <main
+      className={`${isElectronDesktop() ? "bg-transparent electron-drag" : "jarvis-grid-bg"} flex min-h-screen items-center justify-center p-4 sm:p-6`}
+    >
+      <div
+        data-jarvis-interactive="true"
+        className="electron-no-drag w-full max-w-md rounded-2xl border border-cyan-500/30 bg-slate-950/90 p-6 shadow-2xl shadow-cyan-950/60 backdrop-blur-xl sm:p-8"
+      >
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-cyan-400/50 bg-cyan-500/10 shadow-[0_0_28px_rgba(34,211,238,0.28)]">
             <div className="h-7 w-7 rounded-full border-2 border-cyan-300 bg-cyan-400/30 shadow-[0_0_14px_#22d3ee]" />

@@ -205,3 +205,85 @@ Copy-Item .env.example .env  # set matching BRIDGE_SECRET from backend\.env
 | `GET` | `/api/v1/devices` | List registered devices and online/offline status |
 | `POST` | `/api/v1/devices/{device_id}/action` | Dispatch typed action via live Device WebSocket, webhook POST, or queued Phase 4 stub |
 | `WS` | `/api/v1/devices/{device_id}/ws?token=...` | Persistent authenticated WebSocket for heartbeats, action push, and `action_ack` |
+
+---
+
+## Windows 11 Desktop Overlay App (`frontend/electron` + Electron Builder)
+
+Jarvis Master App packages the existing Next.js HUD into a standalone, native Windows desktop overlay—end users do **not** need Node.js, npm, or developer tooling installed.
+
+### Architecture & Key Features
+- **Embedded Next.js Server (`frontend/electron/nextServer.ts`)**: Runs Next.js `output: "standalone"` (`server.js`) inside Electron's built-in Node runtime (`ELECTRON_RUN_AS_NODE=1`) bound to `127.0.0.1` on an ephemeral free port, preserving full Next.js server capabilities.
+- **Frameless Transparent Overlay (`frontend/electron/overlayManager.ts`)**:
+  - Frameless, transparent, always-on-top multi-monitor overlay window with saved bounds/monitor placement in `%APPDATA%\Jarvis AI Assistant\desktop-config.json`.
+  - Click-through background transparency (`setIgnoreMouseEvents(true, { forward: true })`) automatically lets clicks pass through empty areas to underlying Windows apps while keeping interactive HUD controls (`[data-jarvis-interactive]`) clickable.
+  - Switch seamlessly between **Expanded HUD** and a draggable **Collapsed Floating Bubble**, or toggle visibility anytime with the configurable global hotkey (`CommandOrControl+Shift+Space` by default).
+- **Windows Startup & System Tray (`frontend/electron/trayAndUpdater.ts`)**:
+  - Single-instance lock (`requestSingleInstanceLock`) focuses/expands the existing instance if launched twice.
+  - Enabled by default on first run to launch silently at Windows login (`launchAtStartup: true`, with clear onboarding disclosure and toggle inside **Settings** and the Tray menu).
+  - Closing the overlay hides to the System Tray with actions: **Open Jarvis**, **Hide Jarvis**, **Launch at startup**, **Check for updates**, and **Quit application**.
+  - Hidden/tray-minimized windows pause `requestAnimationFrame` canvas rendering cleanly so background idle CPU stays minimal.
+- **Zero-Secret Packaging (`frontend/scripts/prepare-desktop.mjs` & `frontend/electron-builder.yml`)**:
+  - `.env*` files are explicitly stripped from `.next/standalone` and excluded from Electron ASAR bundles so private API keys are never shipped inside installers.
+  - Runtime backend connection URL (default `http://localhost:8000`) is configurable directly in the desktop offline screen or **Settings**.
+
+### Desktop Development & NSIS Installer Build Commands (Windows PowerShell)
+
+Run Next.js dev mode inside the native Electron overlay:
+
+```powershell
+Set-Location d:\jarves\frontend
+npm run desktop:dev
+```
+
+Typecheck, lint, and build self-contained Windows NSIS installers (`x64` & `arm64`):
+
+```powershell
+Set-Location d:\jarves\frontend
+npm run typecheck
+npm run typecheck:electron
+npm run lint
+npm run desktop:dist
+```
+
+Generated artifacts appear in `d:\jarves\frontend\release\`:
+- `Jarvis-Setup-<version>-x64.exe` (Windows 10/11 64-bit x64)
+- `Jarvis-Setup-<version>-arm64.exe` (Windows 11 ARM64)
+- `Jarvis-Setup-<version>.exe` (combined dual-arch installer)
+- `latest.yml` and `.blockmap` files for `electron-updater`
+
+> [!NOTE]
+> **Windows SmartScreen Notice:** Without an EV/OV Authenticode code-signing certificate (`WIN_CSC_LINK` + `WIN_CSC_KEY_PASSWORD`), Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info** -> **Run anyway**.
+
+---
+
+## Automated GitHub Releases & Auto-Updater
+
+- **CI/CD Workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml))**: Triggers on any pushed version tag matching `v*` (e.g., `v1.0.0`) or manual `workflow_dispatch`, builds Next.js standalone + Electron + Windows NSIS installers (`--x64 --arm64 --publish always`), and publishes installers + `latest.yml` to GitHub Releases.
+- **In-App Auto-Updates (`electron-updater`)**: Installed desktop builds check GitHub Releases automatically (`MithunTalukdar/AI`) and prompt inside Settings or the System Tray to download and restart to install updates without manual reinstallation.
+- **Create & Push a Release Tag**:
+  ```powershell
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+
+---
+
+## Download Landing Page (`landing-page/`)
+
+An independent Next.js App Router product download website that runs cleanly on Vercel without requiring Electron or the FastAPI backend.
+
+- **Dynamic Release Endpoints**:
+  - `GET /api/latest-release` fetches the latest published release metadata and `.exe` asset sizes from GitHub Releases.
+  - `GET /api/download?arch=x64` (and `arch=arm64`) resolves the matching installer asset directly from GitHub's latest release.
+- **Local Verification Commands (Windows PowerShell)**:
+  ```powershell
+  Set-Location d:\jarves\landing-page
+  npm install
+  npm run typecheck
+  npm run lint
+  npm run build
+  npm run start
+  ```
+- **Deploy to Vercel**: Connect this repository in Vercel, set **Root Directory** to `landing-page`, keep default Next.js build settings, and deploy (`GITHUB_TOKEN` is optional for higher GitHub API rate limits; `NEXT_PUBLIC_GITHUB_REPO` defaults to `MithunTalukdar/AI`).
+

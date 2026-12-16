@@ -1,15 +1,25 @@
 {
   "name": "jarvis-frontend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
+  "description": "Jarvis AI Assistant — Voice-First Windows Desktop Overlay & Web HUD",
+  "author": "Mithun Talukdar",
+  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "next dev --turbopack -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "typecheck:electron": "tsc -p tsconfig.electron.json --noEmit",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "prepare:desktop": "node scripts/prepare-desktop.mjs",
+    "desktop:dev": "npm run build:electron && node scripts/run-desktop-dev.mjs",
+    "desktop:pack": "npm run build && npm run build:electron && npm run prepare:desktop && electron-builder --dir",
+    "desktop:dist": "npm run build && npm run build:electron && npm run prepare:desktop && electron-builder --win nsis --x64 --arm64"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.544.0",
     "next": "^15.5.0",
     "react": "^19.1.0",
@@ -22,6 +32,8 @@
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.30.0",
     "eslint-config-next": "^15.5.0",
     "tailwindcss": "^4.1.0",

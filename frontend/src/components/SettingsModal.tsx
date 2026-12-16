@@ -1,8 +1,15 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Laptop, Mail, Settings2, Smartphone, Trash2, Volume2, X } from "lucide-react";
+import { Laptop, Mail, Monitor, Settings2, Smartphone, Trash2, Volume2, X } from "lucide-react";
 import { jarvisApi } from "@/lib/api";
+import {
+  BACKEND_URL_STORAGE_KEY,
+  getDesktopBridge,
+  normalizeBackendApiUrl,
+  type DesktopConfig,
+  type DesktopUpdateState,
+} from "@/lib/desktop";
 import type {
   BridgeItem,
   DeviceItem,
@@ -67,6 +74,20 @@ export function SettingsModal({
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleNotice, setGoogleNotice] = useState<string | null>(null);
 
+  // Electron desktop settings & auto-updater
+  const desktopBridge = getDesktopBridge();
+  const [desktopCfg, setDesktopCfg] = useState<DesktopConfig | null>(() =>
+    desktopBridge?.getConfigSync() ?? null
+  );
+  const [desktopShortcut, setDesktopShortcut] = useState<string>(
+    desktopCfg?.globalShortcut ?? "CommandOrControl+Shift+Space"
+  );
+  const [desktopBackendUrl, setDesktopBackendUrl] = useState<string>(
+    desktopCfg?.backendUrl ?? "http://localhost:8000/api/v1"
+  );
+  const [desktopNotice, setDesktopNotice] = useState<string | null>(null);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateState>({ status: "idle" });
+
   useEffect(() => {
     jarvisApi
       .listDevices(token)
@@ -111,8 +132,12 @@ export function SettingsModal({
       }
     };
     window.addEventListener("message", onWindowMessage);
-    return () => window.removeEventListener("message", onWindowMessage);
-  }, [token, onGoogleStatusChanged]);
+    const unsubUpdate = desktopBridge?.onUpdateState(setDesktopUpdate);
+    return () => {
+      window.removeEventListener("message", onWindowMessage);
+      unsubUpdate?.();
+    };
+  }, [desktopBridge, token, onGoogleStatusChanged]);
 
   async function handleSavePreferences(e: FormEvent) {
     e.preventDefault();
@@ -202,8 +227,37 @@ export function SettingsModal({
     }
   }
 
+  async function handleSaveDesktopConfig(e: FormEvent) {
+    e.preventDefault();
+    if (!desktopBridge || !desktopCfg) return;
+    setDesktopNotice(null);
+    try {
+      const normalized = normalizeBackendApiUrl(desktopBackendUrl);
+      const updated = await desktopBridge.updateConfig({
+        backendUrl: normalized,
+        alwaysOnTop: desktopCfg.alwaysOnTop,
+        launchAtStartup: desktopCfg.launchAtStartup,
+        globalShortcut: desktopShortcut.trim() || "CommandOrControl+Shift+Space",
+      });
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(BACKEND_URL_STORAGE_KEY, updated.backendUrl);
+      }
+      setDesktopCfg(updated);
+      setDesktopBackendUrl(updated.backendUrl);
+      setDesktopShortcut(updated.globalShortcut);
+      setDesktopNotice("Desktop settings updated cleanly.");
+    } catch (err) {
+      setDesktopNotice(
+        err instanceof Error ? err.message : "Could not apply desktop configuration."
+      );
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+    <div
+      data-jarvis-interactive="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+    >
       <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl border border-cyan-500/30 bg-slate-950 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2">
@@ -559,6 +613,101 @@ export function SettingsModal({
               )}
             </div>
           </div>
+
+          {desktopBridge && desktopCfg && (
+            <form
+              onSubmit={handleSaveDesktopConfig}
+              className="space-y-3 border-t border-slate-800 pt-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-cyan-300">
+                  <Monitor className="h-4 w-4" />
+                  Windows Desktop App (v{desktopBridge.appVersion})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void desktopBridge.checkForUpdates().then(setDesktopUpdate)}
+                  className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 font-mono text-[10px] text-cyan-200 hover:bg-cyan-500/20"
+                >
+                  Check for updates
+                </button>
+              </div>
+
+              {desktopUpdate.message && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-cyan-200">
+                  <span>{desktopUpdate.message}</span>
+                  {desktopUpdate.status === "downloaded" && (
+                    <button
+                      type="button"
+                      onClick={() => void desktopBridge.installUpdate()}
+                      className="rounded-lg bg-emerald-400 px-2.5 py-1 text-[11px] font-semibold text-slate-950"
+                    >
+                      Install &amp; Restart
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  Backend Server URL
+                </label>
+                <input
+                  type="text"
+                  value={desktopBackendUrl}
+                  onChange={(e) => setDesktopBackendUrl(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100 outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  Global Toggle Shortcut (Electron Accelerator)
+                </label>
+                <input
+                  type="text"
+                  value={desktopShortcut}
+                  onChange={(e) => setDesktopShortcut(e.target.value)}
+                  placeholder="CommandOrControl+Shift+Space"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-100 outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-200">
+                <span>Launch Jarvis at Windows startup</span>
+                <input
+                  type="checkbox"
+                  checked={desktopCfg.launchAtStartup}
+                  onChange={(e) =>
+                    setDesktopCfg({ ...desktopCfg, launchAtStartup: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-cyan-400"
+                />
+              </label>
+
+              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-200">
+                <span>Keep overlay Always on Top</span>
+                <input
+                  type="checkbox"
+                  checked={desktopCfg.alwaysOnTop}
+                  onChange={(e) =>
+                    setDesktopCfg({ ...desktopCfg, alwaysOnTop: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-cyan-400"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-cyan-300">{desktopNotice}</span>
+                <button
+                  type="submit"
+                  className="rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25"
+                >
+                  Apply Desktop Settings
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </div>

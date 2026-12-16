@@ -9,6 +9,7 @@ interface JarvisOrbProps {
   handsFreeActive: boolean;
   analyser: AnalyserNode | null;
   statusLabel: string;
+  compact?: boolean;
   onClick: () => void;
 }
 
@@ -41,6 +42,7 @@ export function JarvisOrb({
   handsFreeActive,
   analyser,
   statusLabel,
+  compact = false,
   onClick,
 }: JarvisOrbProps) {
   const coreCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -83,6 +85,10 @@ export function JarvisOrb({
     let spinC = 115;
 
     const renderFrame = (ts: number) => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const size = coreCanvas.clientWidth || 440;
       const px = Math.round(size * dpr);
@@ -402,8 +408,17 @@ export function JarvisOrb({
       rafId = requestAnimationFrame(renderFrame);
     };
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && rafId === 0) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     rafId = requestAnimationFrame(renderFrame);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const pillDotClass =
@@ -441,8 +456,13 @@ export function JarvisOrb({
         type="button"
         onClick={onClick}
         aria-label={`Jarvis 3D Core (${state})`}
+        data-jarvis-interactive="true"
         style={{ perspective: "1000px" }}
-        className="group relative flex h-72 w-72 items-center justify-center rounded-full transition-transform duration-300 hover:scale-[1.015] active:scale-[0.985] sm:h-[360px] sm:w-[360px] lg:h-[min(430px,54dvh)] lg:w-[min(430px,54dvh)] xl:h-[min(470px,58dvh)] xl:w-[min(470px,58dvh)]"
+        className={
+          compact
+            ? "group relative flex h-24 w-24 items-center justify-center rounded-full transition-transform duration-300 hover:scale-105 active:scale-95"
+            : "group relative flex h-72 w-72 items-center justify-center rounded-full transition-transform duration-300 hover:scale-[1.015] active:scale-[0.985] sm:h-[360px] sm:w-[360px] lg:h-[min(430px,54dvh)] lg:w-[min(430px,54dvh)] xl:h-[min(470px,58dvh)] xl:w-[min(470px,58dvh)]"
+        }
       >
         {/* GPU-Accelerated 3D Tilted Orbital Rings */}
         <div
@@ -476,26 +496,29 @@ export function JarvisOrb({
       </button>
 
       {/* Core Readout + Synced Mirrored Spectrum */}
-      <div className="-mt-3 flex flex-col items-center gap-1.5 text-center">
-        <button
-          type="button"
-          onClick={onClick}
-          className="hud-glass-panel inline-flex items-center gap-2 rounded-full px-4 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-100 transition hover:border-cyan-400/55 sm:text-[11px]"
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${pillDotClass}`} />
-          <span>{coreTitle}</span>
-        </button>
+      {!compact && (
+        <div className="-mt-3 flex flex-col items-center gap-1.5 text-center">
+          <button
+            type="button"
+            onClick={onClick}
+            data-jarvis-interactive="true"
+            className="hud-glass-panel inline-flex items-center gap-2 rounded-full px-4 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-100 transition hover:border-cyan-400/55 sm:text-[11px]"
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${pillDotClass}`} />
+            <span>{coreTitle}</span>
+          </button>
 
-        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-slate-400">
-          {subHint}
-        </p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-slate-400">
+            {subHint}
+          </p>
 
-        <canvas
-          ref={waveCanvasRef}
-          aria-hidden="true"
-          className="mt-0.5 h-8 w-64 sm:w-80"
-        />
-      </div>
+          <canvas
+            ref={waveCanvasRef}
+            aria-hidden="true"
+            className="mt-0.5 h-8 w-64 sm:w-80"
+          />
+        </div>
+      )}
     </div>
   );
 }

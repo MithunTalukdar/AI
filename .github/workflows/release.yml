@@ -1,0 +1,107 @@
+name: Build and Release Jarvis Windows Desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend and Electron dependencies
+        run: npm ci
+
+      - name: Typecheck Next.js renderer
+        run: npm run typecheck
+
+      - name: Typecheck Electron main & preload
+        run: npm run typecheck:electron
+
+      - name: Lint frontend codebase
+        run: npm run lint
+
+      - name: Build Next.js standalone server
+        run: npm run build
+
+      - name: Compile Electron TypeScript
+        run: npm run build:electron
+
+      - name: Stage Next.js standalone bundle cleanly
+        run: npm run prepare:desktop
+
+      - name: Install landing-page dependencies
+        working-directory: landing-page
+        run: npm ci
+
+      - name: Verify landing-page typecheck, lint, and build
+        working-directory: landing-page
+        shell: pwsh
+        run: |
+          npm run typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows NSIS Installers (x64 & ARM64) and Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win nsis --x64 --arm64 --publish always
+
+      - name: Update GitHub Release notes and installation guide
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = if ($env:GITHUB_REF_NAME -match '^v') { $env:GITHUB_REF_NAME } else { "v$version" }
+          $hashes = Get-ChildItem release\Jarvis-Setup-*.exe | ForEach-Object {
+            $sha = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            '- `' + $_.Name + '` - SHA-256: `' + $sha + '`'
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          @(
+            "## Jarvis AI Assistant $tag (Windows 10 / 11)",
+            "",
+            "Standalone self-contained desktop overlay installer (includes embedded Next.js runtime - no Node.js or npm required).",
+            "",
+            "### Downloads & Checksums",
+            $hashes,
+            "",
+            "### Installation Instructions",
+            ('1. Download `Jarvis-Setup-' + $version + '-x64.exe` (most Windows 10/11 PCs) or `Jarvis-Setup-' + $version + '-arm64.exe` (Windows ARM64).'),
+            '2. Run the installer. If Windows SmartScreen appears on unsigned builds, click **More info** -> **Run anyway**.',
+            '3. Launch **Jarvis AI Assistant** from the Start Menu or Desktop shortcut (auto-starts silently on Windows login; configurable inside Settings & System Tray).',
+            '4. Global hotkey: `Ctrl+Shift+Space` toggles overlay visibility.'
+          ) -join "`n" | Set-Content -Path $notesFile -Encoding UTF8
+          gh release edit $tag --notes-file $notesFile --draft=false
+
+      - name: Upload installer artifacts to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-windows-installers
+          path: |
+            frontend/release/*.exe
+            frontend/release/*.blockmap
+            frontend/release/latest.yml
+          if-no-files-found: error

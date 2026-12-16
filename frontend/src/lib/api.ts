@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BACKEND_URL_STORAGE_KEY, getDesktopBridge } from "./desktop";
 import {
   AgentActivitySchema,
   ApprovalDecisionResponseSchema,
@@ -70,12 +71,34 @@ function resolveBrowserReachableUrl(rawUrl: string): string {
 }
 
 export function getApiBaseUrl(): string {
+  const desktopBridge = getDesktopBridge();
+  if (desktopBridge) {
+    try {
+      const desktopUrl = desktopBridge.getConfigSync()?.backendUrl?.trim();
+      if (desktopUrl) {
+        return desktopUrl.replace(/\/+$/, "");
+      }
+    } catch {
+      // Fallback safely
+    }
+  }
+  if (typeof window !== "undefined") {
+    const localOverride = window.localStorage.getItem(BACKEND_URL_STORAGE_KEY)?.trim();
+    if (localOverride) {
+      return resolveBrowserReachableUrl(localOverride);
+    }
+  }
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
   return resolveBrowserReachableUrl(configured || DEFAULT_API_URL);
 }
 
 export function getWsUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_WS_URL?.trim();
+  const desktopBridge = getDesktopBridge();
+  const hasRuntimeOverride =
+    Boolean(desktopBridge?.getConfigSync?.()?.backendUrl?.trim()) ||
+    (typeof window !== "undefined" && Boolean(window.localStorage.getItem(BACKEND_URL_STORAGE_KEY)));
+
+  const configured = !hasRuntimeOverride ? process.env.NEXT_PUBLIC_WS_URL?.trim() : undefined;
   if (configured) {
     return resolveBrowserReachableUrl(configured);
   }
