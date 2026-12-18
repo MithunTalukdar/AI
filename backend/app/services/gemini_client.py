@@ -115,8 +115,9 @@ class GeminiService:
                 if idx < len(ordered) - 1:
                     self._cooldown_until[model_name] = time.monotonic() + 300.0
                     logger.warning(
-                        "Gemini model '%s' failed (%s); trying fallback model.",
+                        "Gemini model '%s' failed (%s: %s); trying fallback model.",
                         model_name,
+                        type(exc).__name__,
                         exc,
                     )
                     continue
@@ -172,7 +173,7 @@ class GeminiService:
                 config=config,
             )
 
-        timeout_sec = 10.0 if has_multimodal else 7.0
+        timeout_sec = 12.0 if has_multimodal else 7.0
         response, _ = await self._call_with_fallback(_invoke, timeout_seconds=timeout_sec)
         return response
 
@@ -260,6 +261,18 @@ class GeminiService:
         for turn in contents:
             parts = list(turn.parts or [])
             if turn.role == "user":
+                for p in parts:
+                    fr = getattr(p, "function_response", None)
+                    if fr is None:
+                        continue
+                    call_id = str(getattr(fr, "id", None) or f"call_{fallback_call_idx}")
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": json.dumps(fr.response if fr.response is not None else {}),
+                        }
+                    )
                 texts = [p.text for p in parts if getattr(p, "text", None)]
                 if texts:
                     messages.append({"role": "user", "content": "\n".join(texts)})

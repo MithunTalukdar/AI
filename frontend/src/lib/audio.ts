@@ -129,7 +129,8 @@ export class VadVoiceRecorder {
     if (typeof MediaRecorder === "undefined") {
       throw new Error("MediaRecorder is not supported in this browser.");
     }
-    this.recordedChunks = [];
+    const recChunks: Blob[] = [];
+    this.recordedChunks = recChunks;
     this.discardOnStop = false;
     const mime = selectRecorderMimeType();
     this.recorderMime = mime;
@@ -137,7 +138,7 @@ export class VadVoiceRecorder {
     const rec = new MediaRecorder(stream, options);
     rec.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
-        this.recordedChunks.push(ev.data);
+        recChunks.push(ev.data);
       }
     };
     rec.start(200);
@@ -151,6 +152,7 @@ export class VadVoiceRecorder {
     if (old && old.state !== "inactive") {
       this.discardOnStop = true;
       try {
+        old.ondataavailable = null;
         old.onstop = null;
         old.stop();
       } catch {
@@ -312,18 +314,18 @@ export class VadVoiceRecorder {
       this.cleanup(false);
       if (existing.length === 0) return null;
       const blob = new Blob(existing, { type: mime });
-      return blob.size > 400 ? blob : null;
+      return blob.size >= 1400 ? blob : null;
     }
 
     const stoppedBlob = await new Promise<Blob | null>((resolve) => {
       rec.onstop = () => {
-        const finalChunks = [...this.recordedChunks];
+        const finalChunks = [...existing];
         if (finalChunks.length === 0) {
           resolve(null);
           return;
         }
         const blob = new Blob(finalChunks, { type: mime });
-        resolve(blob.size > 400 ? blob : null);
+        resolve(blob.size >= 1400 ? blob : null);
       };
       try {
         rec.stop();
@@ -357,12 +359,13 @@ export class VadVoiceRecorder {
       return;
     }
 
+    const chunks = this.recordedChunks;
     if (!rec || rec.state === "inactive") {
-      const chunks = [...this.recordedChunks];
+      const captured = [...chunks];
       this.cleanup(false);
       if (!cb) return;
-      const blob = new Blob(chunks, { type: mime });
-      if (blob.size < 600) {
+      const blob = new Blob(captured, { type: mime });
+      if (blob.size < 1400) {
         cb.onNoSpeech();
       } else {
         const ext = mime.includes("mp4") ? "command.m4a" : mime.includes("ogg") ? "command.ogg" : "command.webm";
@@ -373,16 +376,16 @@ export class VadVoiceRecorder {
 
     this.recorder = null;
     rec.onstop = () => {
-      const chunks = [...this.recordedChunks];
+      const captured = [...chunks];
       const wasDiscarded = this.discardOnStop;
       this.cleanup(false);
       if (!cb) return;
-      if (wasDiscarded || chunks.length === 0) {
+      if (wasDiscarded || captured.length === 0) {
         cb.onNoSpeech();
         return;
       }
-      const blob = new Blob(chunks, { type: mime });
-      if (blob.size < 600) {
+      const blob = new Blob(captured, { type: mime });
+      if (blob.size < 1400) {
         cb.onNoSpeech();
         return;
       }
@@ -409,6 +412,7 @@ export class VadVoiceRecorder {
       this.recorder = null;
       if (rec.state !== "inactive") {
         try {
+          rec.ondataavailable = null;
           rec.onstop = null;
           rec.stop();
         } catch {

@@ -1,6 +1,7 @@
 """Gemini 4 Hydrogen Orchestrator with tool loop & Human-in-the-Loop pause/resume."""
 
 import asyncio
+import logging
 from typing import Any, Literal, Protocol
 
 from google.genai import types
@@ -18,6 +19,8 @@ from app.services.event_bus import EventBus
 from app.services.google_service import GoogleWorkspaceService
 from app.services.memory_service import MemoryService
 from app.tools.registry import ToolContext, ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 JARVIS_SYSTEM_INSTRUCTION = (
     "You are Jarvis, a proactive, calm, technically precise personal AI Assistant.\n"
@@ -174,12 +177,22 @@ class JarvisOrchestrator:
 
         effective_thinking = thinking_level or self._settings.gemini_voice_thinking_level
         tools = self._registry.gemini_tools()
-        response = await self._model.generate_with_tools(
-            contents=contents,
-            tools=tools,
-            system_instruction=JARVIS_SYSTEM_INSTRUCTION,
-            thinking_level=effective_thinking,
-        )
+        try:
+            response = await self._model.generate_with_tools(
+                contents=contents,
+                tools=tools,
+                system_instruction=JARVIS_SYSTEM_INSTRUCTION,
+                thinking_level=effective_thinking,
+            )
+        except ExternalServiceError as exc:
+            err_lower = str(exc).lower()
+            if any(
+                token in err_lower
+                for token in ("empty, corrupted, or malformed", "unable to process input")
+            ):
+                logger.warning("Ignoring malformed/empty audio clip cleanly: %s", exc)
+                return ("", None)
+            raise
         function_calls = list(response.function_calls or [])
         raw_text = (response.text or "").strip()
 
@@ -234,7 +247,7 @@ class JarvisOrchestrator:
         if paused_response is not None:
             return (voice_label, paused_response)
 
-        contents.append(types.Content(role="tool", parts=completed_parts))
+        contents.append(types.Content(role="user", parts=completed_parts))
         turn = await self._run_agent_loop(
             user_id=user_id,
             session_id=session.session_id,
@@ -348,7 +361,7 @@ class JarvisOrchestrator:
         if paused_response is not None:
             return ApprovalDecisionResponse(approval=approval_out, turn_result=paused_response)
 
-        contents.append(types.Content(role="tool", parts=completed_parts))
+        contents.append(types.Content(role="user", parts=completed_parts))
         turn_result = await self._run_agent_loop(
             user_id=user_id,
             session_id=session_id,
@@ -428,7 +441,7 @@ class JarvisOrchestrator:
             if paused_response is not None:
                 return paused_response
 
-            contents.append(types.Content(role="tool", parts=completed_parts))
+            contents.append(types.Content(role="user", parts=completed_parts))
 
         fallback_text = (
             "I reached the maximum number of consecutive tool steps for this turn. "

@@ -37,7 +37,7 @@ async def test_safe_tool_execution_and_short_term_history(
     model_turn = second_call_contents[-2]
     assert model_turn.role == "model"
     assert model_turn.parts[0].thought_signature == b"sig_safe_tool_turn"
-    assert second_call_contents[-1].role == "tool"
+    assert second_call_contents[-1].role == "user"
 
     # Verify short-term messages persisted in chronological order
     msgs_resp = await client.get(
@@ -217,6 +217,6 @@ async def test_parallel_safe_and_gated_batch_plus_live_ws_events(
 
             # Resume batch must contain BOTH FunctionResponses (get_current_datetime + windows stub)
             resumed_tool_turn = fake_gemini.recorded_contents[-1][-1]
-            assert resumed_tool_turn.role == "tool"
+            assert resumed_tool_turn.role == "user"
             assert len(resumed_tool_turn.parts) == 2
 

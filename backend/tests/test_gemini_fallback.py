@@ -332,3 +332,24 @@ async def test_groq_chat_tool_loop_and_stt_silence_filter(
     assert direct_res.text == "Direct audio handled."
     assert len(posted) == calls_before
     assert gemini_audio_called == ["gemini-4-hydrogen"]
+
+    # Verify Groq message serializer converts role="user" function_response parts cleanly
+    serialized = service._to_openai_messages(
+        [
+            types.Content(
+                role="user",
+                parts=[
+                    types.Part.from_function_response(
+                        name="get_current_datetime",
+                        id="tc_user_role",
+                        response={"status": "ok"},
+                    )
+                ],
+            )
+        ],
+        system_instruction="Be concise.",
+    )
+    assert any(
+        m.get("role") == "tool" and m.get("tool_call_id") == "tc_user_role"
+        for m in serialized
+    )

@@ -180,6 +180,37 @@ async def test_direct_multimodal_audio_turn_bypasses_stt_and_runs_tools(
     assert body["turn_result"]["status"] == "completed"
     assert "জিমেইল" in body["turn_result"]["assistant_message"]["content"]
     assert fake_gemini.recorded_thinking_levels[-1] == "low"
-    # Verify raw WebM audio bytes were passed directly inside Gemini Content parts
+    # Verify raw WebM audio bytes were passed directly & tool response used role="user"
     initial_user_parts = fake_gemini.recorded_contents[-2][-1].parts
     assert any(getattr(p, "inline_data", None) is not None for p in initial_user_parts)
+    tool_response_turn = fake_gemini.recorded_contents[-1][-1]
+    assert tool_response_turn.role == "user"
+    tool_parts = tool_response_turn.parts or []
+    assert any(getattr(p, "function_response", None) is not None for p in tool_parts)
+
+
+@pytest.mark.asyncio
+async def test_malformed_audio_error_returns_empty_gracefully(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    fake_gemini: FakeGeminiService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.exceptions import ExternalServiceError
+
+    async def fail_malformed(**_kwargs: object) -> object:
+        raise ExternalServiceError(
+            "Gemini model call failed: 400 INVALID_ARGUMENT. "
+            "Unable to process input: the file or media data is empty, corrupted, or malformed."
+        )
+
+    monkeypatch.setattr(fake_gemini, "generate_with_tools", fail_malformed)
+    resp = await client.post(
+        "/api/v1/voice/audio-turn",
+        headers=auth_headers,
+        files={"file": ("clipped.webm", b"PARTIAL_WEBM_HEADER", "audio/webm")},
+        data={"include_audio": "false"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["transcript"] == ""
+    assert resp.json()["turn_result"] is None

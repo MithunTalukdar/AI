@@ -767,13 +767,17 @@ export function JarvisWorkspace({
         await handleTurnCompletion(res);
       } catch (err) {
         setMessages((prev) => prev.filter((m) => m.message_id !== optimisticId));
+        if (err instanceof ApiClientError && err.status === 401) {
+          onLogout();
+          return;
+        }
         setErrorBanner(
           err instanceof ApiClientError ? err.message : "Failed to reach Jarvis backend."
         );
         startStandbyWakeListener();
       }
     },
-    [handleTurnCompletion, startStandbyWakeListener, token]
+    [handleTurnCompletion, onLogout, startStandbyWakeListener, token]
   );
 
   const submitVoiceAudio = useCallback(
@@ -803,13 +807,17 @@ export function JarvisWorkspace({
             : null;
         await handleTurnCompletion(res.turn_result, inlineAudio);
       } catch (err) {
+        if (err instanceof ApiClientError && err.status === 401) {
+          onLogout();
+          return;
+        }
         setErrorBanner(
           err instanceof ApiClientError ? err.message : "Voice turn processing failed."
         );
         startStandbyWakeListener();
       }
     },
-    [handleTurnCompletion, startStandbyWakeListener, token, user.preferences.auto_speak]
+    [handleTurnCompletion, onLogout, startStandbyWakeListener, token, user.preferences.auto_speak]
   );
 
   const beginListeningSequence = useCallback(

@@ -16,6 +16,18 @@ import { UserProfileSchema, type TokenResponse, type UserProfile } from "@/lib/s
 const TOKEN_STORAGE_KEY = "jarvis_access_token";
 const USER_STORAGE_KEY = "jarvis_cached_user";
 
+function isJwtLikelyValid(token: string): boolean {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[1]) return false;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(atob(base64)) as { exp?: number };
+    return typeof payload.exp !== "number" || payload.exp * 1000 > Date.now() + 10_000;
+  } catch {
+    return false;
+  }
+}
+
 export default function HomePage() {
   const [booting, setBooting] = useState(true);
   const [initialized, setInitialized] = useState(true);
@@ -46,7 +58,7 @@ export default function HomePage() {
       typeof window !== "undefined" ? window.localStorage.getItem(USER_STORAGE_KEY) : null;
 
     let renderedInstantly = false;
-    if (savedToken && rawCachedUser) {
+    if (savedToken && rawCachedUser && isJwtLikelyValid(savedToken)) {
       try {
         const parsedUser = UserProfileSchema.safeParse(JSON.parse(rawCachedUser));
         if (parsedUser.success) {
